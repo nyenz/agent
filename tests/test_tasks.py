@@ -240,6 +240,9 @@ def test_own_app_in_front_is_never_clicked(make):
     desk.front = 0
     finish(r, r.add("y", [{"kind": "do", "text": "type good morning everyone"}]))
     assert page.draft == "good morning everyone"
+    desk.front = 0
+    finish(r, r.add("z", [{"kind": "paste", "text": "!"}]))
+    assert page.draft == "good morning everyone!"
 
 
 def test_dangerous_text_is_refused(make):

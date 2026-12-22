@@ -127,7 +127,7 @@ def describe(step: dict) -> str:
 def need_window(ctx, label: str) -> Win:
     """The task's window with this name; opened again when it was closed or the laptop restarted."""
     if not label:
-        win = ctx.desk.foreground()
+        win = agent.front_window(ctx)
         if win is None:
             raise StepFailed("No window is open to work in. Add an Open step first.")
         return win
