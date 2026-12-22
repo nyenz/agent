@@ -93,7 +93,7 @@ def test_question_goes_to_two_chats_and_answers_travel(runner, desk, site):
     desk.set_clipboard("the person's own text")
     chats = [{"name": n, "url": f"{site}/chat.html?name={n}", "browser": "edge"} for n in ("One", "Two")]
     run = finish(runner, runner.add("pass", steps.chat_steps({"mode": "pass", "question": "Azolla is a small\nwater fern", "note": "Improve this:", "chats": chats})))
-    assert run["saved"]["One"] == "One answer 1: I read 29 letters. The first word was Azolla. This answer arrives slowly, word by word."
+    assert run["saved"]["One"] == "One answer 1: I read 28 letters. The first word was Azolla. This answer arrives slowly, word by word."
     sent = "Improve this:\n\n" + run["saved"]["One"]
     assert run["saved"]["Two"].startswith("Two answer 1: I read ") and "first word was Improve" in run["saved"]["Two"]
     assert abs(int(run["saved"]["Two"].split("read ")[1].split()[0]) - len(sent)) <= 2
@@ -115,6 +115,7 @@ def test_human_check_waits_and_goes_on_by_itself(runner, desk, site):
     _, mod = _uia()
     box.GetCurrentPattern(10015).QueryInterface(mod.IUIAutomationTogglePattern).Toggle()
     assert P_NAME
+    wait_for(lambda: runner.items[run_id]["status"] != "needs_you", 20)
     run = finish(runner, run_id)
     assert run["saved"]["Guard"].startswith("Guard answer 1: I read 11 letters")
 
@@ -153,7 +154,7 @@ def test_esc_twice_stops_a_task(runner):
 def test_the_real_small_model_uses_a_real_page(runner, desk, site):
     """The smallest model, on the processor, in real Edge."""
     finish(runner, runner.add("shop", [{"kind": "open", "what": f"{site}/shop.html", "browser": "edge", "window": "Shop"}]))
-    run_id = runner.add("ai", [{"kind": "do", "text": "Open the settings"}])
+    run_id = runner.add("ai", [{"kind": "do", "text": "Go to the settings of this shop"}])
     wait_for(lambda: any(w.title.startswith("Settings open") for w in desk.windows()) or runner.items[run_id]["status"] in {"failed", "needs_you", "done"}, 240)
     picture("ai-settings")
     print([x["text"] for x in runner.items[run_id]["log"]])
