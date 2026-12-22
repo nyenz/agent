@@ -34,6 +34,9 @@ Check $seen.inside "the whole window is on the screen, nothing under the taskbar
 Remove-Item Env:NYENZ_AGENT_CI, Env:NYENZ_AGENT_CI_SHOTS
 Check (-not (Get-Process llama-server -ErrorAction SilentlyContinue)) "no engine is left running"
 
+& "$PSScriptRoot\measure.ps1"
+$env:NYENZ_AGENT_HOME = "$env:RUNNER_TEMP\agent-data"
+
 # an update while the app is open keeps everything
 "keep me" | Set-Content "$env:NYENZ_AGENT_HOME\marker.txt"
 Start-Process $app "--background"; Start-Sleep 6
