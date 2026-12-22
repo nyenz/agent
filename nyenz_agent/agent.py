@@ -404,10 +404,10 @@ def _loop(ctx, hands: Hands, task: str) -> str:
             if front is None:
                 looks["now"] = None
                 return ask_for(brain, task, history, ctx.desk.windows(), None, ctx.saved, "")
-            look = ctx.desk.look(front.hwnd, picture=False)
-            picture = not brain.local or len(look.table) < 4
-            if picture:
-                look = ctx.desk.look(front.hwnd, picture=True, longest=768 if brain.local else 1280)
+            picture = not brain.local
+            look = ctx.desk.look(front.hwnd, picture=picture)
+            if brain.local and len(look.table) < 4:
+                picture, look = True, ctx.desk.look(front.hwnd, picture=True, longest=768)
             if brain.local:  # a small model gets stuck on one control: after two tries it is taken off its list
                 now = screen_mark(look)
                 for n in [n for n, e in look.table.elements.items()

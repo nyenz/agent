@@ -38,7 +38,7 @@ def run(background: bool, listen) -> int:
 
     settings = Settings()
     icon_image = Image.open(paths.ui_dir() / "icon.png")
-    state = {"quitting": False, "hidden": background, "told": False, "placed": False}
+    state = {"quitting": False, "hidden": background, "told": False, "placed": False, "hwnd": 0}
     tray: pystray.Icon | None = None
 
     def notify(title: str, text: str) -> None:
@@ -67,11 +67,36 @@ def run(background: bool, listen) -> int:
         except Exception:
             log.exception("The window could not be moved into view")
 
+    def wake() -> None:
+        """The screens stop asking for news while nobody can see them. Now somebody can."""
+        try:
+            window.evaluate_js("window.nyenzWake && nyenzWake()")
+        except Exception:
+            log.exception("The window could not be woken")
+
+    def out_of_sight() -> bool:
+        if state["hidden"] or sys.platform != "win32":
+            return state["hidden"]
+        try:
+            from .desktop.win import user32
+
+            return bool(user32.IsIconic(state["hwnd"] or 0))
+        except Exception:
+            return False
+
+    def shown() -> None:
+        _dark_title(window, settings["theme"])
+        if sys.platform == "win32":
+            state["hwnd"] = int(window.native.Handle.ToInt64())
+        if not background:
+            fit()
+
     def show(*_args) -> None:
         state["hidden"] = False
         window.show()
         window.restore()
         fit()
+        threading.Thread(target=wake, daemon=True).start()
 
     def quit_all(*_args) -> None:
         state["quitting"] = True
@@ -91,8 +116,9 @@ def run(background: bool, listen) -> int:
         return False
 
     window.events.closing += closing
-    window.events.shown += lambda: (_dark_title(window, settings["theme"]), background or fit())
-    api._quit, api._hidden = quit_all, lambda: state["hidden"]
+    window.events.shown += shown
+    window.events.restored += lambda: threading.Thread(target=wake, daemon=True).start()
+    api._quit, api._hidden, api._unseen = quit_all, lambda: state["hidden"], out_of_sight
     tray = pystray.Icon("nyenz-agent", icon_image, APP_NAME, pystray.Menu(
         pystray.MenuItem("Open", show, default=True),
         pystray.MenuItem("Pause", lambda: api._runner.set_paused(not api._runner.paused), checked=lambda _i: api._runner.paused),

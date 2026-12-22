@@ -24,6 +24,13 @@ def probe(window, quit_all) -> None:
         from .desktop.win import is_inside
 
         seen["inside"] = is_inside(int(window.native.Handle.ToInt64()))
+        asleep = "document.documentElement.classList.contains('asleep')"
+        window.minimize()
+        time.sleep(3)
+        seen["sleeps"] = window.evaluate_js(asleep)
+        window.restore()
+        time.sleep(1.5)
+        seen["wakes"] = not window.evaluate_js(asleep)
         seen["ready"] = window.evaluate_js("!!window.nyenzReady")
     except Exception as exc:
         seen["error"] = repr(exc)

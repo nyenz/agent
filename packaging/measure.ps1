@@ -17,5 +17,5 @@ function Weigh($what, $arguments, $limit) {
   $b | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 3
   if ($limit -and $load -gt $limit) { throw "FAILED: $what uses $load% of a core while it has nothing to do (limit $limit%)" }
 }
-Weigh "window open, nothing to do" "" $env:LIMIT_OPEN
-Weigh "in the background, nothing to do" "--background" $env:LIMIT_BACKGROUND
+Weigh "window open, nothing to do" "" 8
+Weigh "in the background, nothing to do" "--background" 4
