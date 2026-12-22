@@ -33,7 +33,7 @@ def main(argv: list[str]) -> int:
         print("usage: release_notes.py vX.Y.Z", file=sys.stderr)
         return 2
     text = section((Path(__file__).resolve().parent.parent / "CHANGELOG.md").read_text(encoding="utf-8"), argv[1])
-    print(text or f"FanOut {argv[1]}")
+    print(text or f"Nyenz Agent {argv[1]}")
     return 0
 
 

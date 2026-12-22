@@ -1,4 +1,4 @@
-"""Draw FanOut's icon (navy tile, one tangerine point fanning out to three) and save every size the
+"""Draw Nyenz Agent's icon (navy tile, one tangerine point fanning out to three) and save every size the
 installers need. Run from the repo root:  python packaging/make_icon.py   (needs Pillow; not a runtime dependency)."""
 
 from __future__ import annotations
@@ -52,10 +52,10 @@ def mark(img: Image.Image) -> Image.Image:
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     art = mark(tile())
-    art.resize((512, 512), Image.LANCZOS).save(OUT / "fanout.png")
-    art.resize((256, 256), Image.LANCZOS).save(OUT / "fanout-256.png")
-    art.save(OUT / "fanout.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
-    art.save(OUT / "fanout.icns")
+    art.resize((512, 512), Image.LANCZOS).save(OUT / "agent.png")
+    art.resize((256, 256), Image.LANCZOS).save(OUT / "agent-256.png")
+    art.save(OUT / "agent.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+    art.save(OUT / "agent.icns")
     print("icons written to", OUT)
 
 

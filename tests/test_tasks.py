@@ -55,7 +55,8 @@ def test_human_check_waits_for_the_person_then_goes_on_by_itself(make):
     r = make(desk)
     run_id = r.add("ask", steps.chat_steps(plan("same", 1)))
     wait_for(lambda: r.items[run_id]["status"] == "needs_you")
-    assert r.items[run_id]["ask"]["kind"] == "check" and r.told
+    assert r.items[run_id]["ask"]["kind"] == "check"
+    wait_for(lambda: r.told)
     assert desk.keys == [] and desk.mouse == (0, 0), "nothing is pressed while the check is showing"
     desk.pages[1].check = False  # the person clicked the box
     finish(r, run_id)
