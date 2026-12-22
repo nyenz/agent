@@ -48,6 +48,11 @@ jobs:
           while not (e.download.get('finished') or e.download.get('error')): time.sleep(1)
           print(e.download); sys.exit(bool(e.download['error']))"
         env: { NYENZ_AGENT_MODELS: "${{ github.workspace }}/ci-models" }
+      - name: No welcome tour in the test machine's brand-new Edge
+        shell: pwsh
+        run: |
+          $k = "HKLM:\SOFTWARE\Policies\Microsoft\Edge"; New-Item -Force $k | Out-Null
+          Set-ItemProperty $k HideFirstRunExperience 1 -Type DWord; Set-ItemProperty $k BrowserSignin 0 -Type DWord
       - name: Tests on the real desktop
         run: python -m pytest -s -v
         env:

@@ -256,6 +256,10 @@ def quick(ctx, hands: Hands, text: str) -> str | None:
     front = ctx.desk.foreground()
     intent = instant.match(text, platform="windows", app=front.exe if front else None)
     if intent is None:
+        words = re.fullmatch(r"type\s+(\S.*)", text.strip(), re.I)
+        if words and front and '"' not in text and not re.search(r"\b(in|into|then|and press|and click|on the)\b", words[1], re.I):
+            type_text(ctx, hands, words[1])  # "type good morning everyone" means exactly those words
+            return "Done"
         return None
     if intent.kind == "open":
         return f"Opened {open_or_show(ctx, intent.text).title}"
