@@ -21,6 +21,9 @@ def probe(window, quit_all) -> None:
                 "document.querySelector('#main h1, #main h2')?.textContent + ' | ' + document.querySelectorAll('#main button').length"))
             _picture(name)
         seen["font"] = window.evaluate_js("document.fonts.check('600 18px \"Agent Slab\"')")
+        from .desktop.win import is_inside
+
+        seen["inside"] = is_inside(int(window.native.Handle.ToInt64()))
         seen["ready"] = window.evaluate_js("!!window.nyenzReady")
     except Exception as exc:
         seen["error"] = repr(exc)

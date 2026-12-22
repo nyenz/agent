@@ -7,6 +7,9 @@ All notable changes. Newest first. Format follows [Keep a Changelog](https://kee
 ### Changed
 - **The app is now called Nyenz Automation Agent**: window, top bar, tray icon, messages, shortcuts, the Apps list, Task Manager and the guides. It installs over the version you have. Your tasks, answers, keys and downloaded AI stay where they are.
 
+### Fixed
+- On a small screen the window could open partly off the screen, with the command bar hidden under the taskbar. It now always opens fully in view.
+
 ## [1.1.0] - 2026-12-22
 
 The app gets its own identity: a dispatcher's desk.

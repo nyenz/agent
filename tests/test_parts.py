@@ -229,3 +229,14 @@ def test_settings_survive_bad_values_and_newer_versions(home):
 def test_grid_answers_become_screen_points():
     cmd = parse_all("click 500 500", width=800, height=600, space="norm1000")[0]
     assert isinstance(cmd, Command) and (cmd.args["x"], cmd.args["y"]) == (400, 300)
+
+
+def test_window_always_fits_the_screen():
+    from nyenz_agent.desktop.base import fit_rect
+
+    area = (0, 0, 1024, 720)
+    assert fit_rect((112, 105, 964, 678), area) == (60, 42, 964, 678)  # it hung off the right and the bottom
+    assert fit_rect((10, 10, 500, 600), area) == (10, 10, 500, 600)  # already fine: left alone
+    assert fit_rect((-50, -20, 1500, 900), area) == (0, 0, 1024, 720)
+    assert fit_rect((900, 0, 424, 620), area, centre=True) == (300, 50, 424, 620)
+    assert fit_rect((0, 0, 500, 500), (-1366, 0, 1366, 728)) == (-500, 0, 500, 500)  # a second screen on the left
