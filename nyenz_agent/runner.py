@@ -31,6 +31,7 @@ class Ctx:
         self.runner, self.run = runner, run
         self.desk, self.brains, self.settings = runner.desk, runner.brains, runner.settings
         self.windows: dict[str, int] = {}
+        runner.names = self.windows
 
     @property
     def saved(self) -> dict[str, str]:
@@ -188,6 +189,8 @@ class Runner:
         self.monitor: UserInputMonitor | None = None
         self.input_warning = ""
         self._lock_seen = (0.0, False)
+        self.names: dict[str, int] = {}  # the running task's own names for its windows
+        self._desk_seen: tuple[float, dict] = (0.0, {"screen": [16, 9], "windows": []})
         self._load()
         self.thread = threading.Thread(target=self._work, name="runner", daemon=True)
 
@@ -317,6 +320,25 @@ class Runner:
             value = self.desk.locked()
             self._lock_seen = (time.monotonic(), value)
         return value
+
+    def desk_view(self) -> dict:
+        """The screen in small, for the Desk page: which windows are open, where, and which one is in front."""
+        when, view = self._desk_seen
+        if time.monotonic() - when > 0.6:
+            left, top, width, height = self.desk.work_area()
+            names = {hwnd: name for name, hwnd in list(self.names.items())} if self.current else {}
+            front = self.desk.foreground()
+            rows = []
+            for w in self.desk.windows():
+                x, y = max(0, w.x - left), max(0, w.y - top)
+                w_seen, h_seen = min(width, w.x - left + w.w) - x, min(height, w.y - top + w.h) - y
+                if w.minimized or w_seen < 40 or h_seen < 30:
+                    continue
+                rows.append({"name": names.get(w.hwnd, ""), "title": w.title[:80], "app": w.exe.removesuffix(".exe"), "x": x / width, "y": y / height,
+                             "w": w_seen / width, "h": h_seen / height, "front": bool(front and front.hwnd == w.hwnd)})
+            view = {"screen": [width, height], "windows": rows[:10]}
+            self._desk_seen = (time.monotonic(), view)
+        return view
 
     def person_idle(self) -> float:
         return self.monitor.idle_for() if self.monitor else float("inf")

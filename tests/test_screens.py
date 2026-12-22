@@ -19,9 +19,9 @@ FITS = """() => { const bad = [];
  if (document.documentElement.scrollWidth > innerWidth + 1) bad.push('page wider than the window');
  const main = document.querySelector('#main');
  if (main.scrollWidth > main.clientWidth + 1) bad.push('main area scrolls sideways');
- for (const e of document.querySelectorAll('#main button, #main input, #main textarea, #main h1, #main h2, #main p')) {
+ for (const e of document.querySelectorAll('button, input, textarea, h1, h2, h3, p')) {
    const r = e.getBoundingClientRect(); if (!r.width) continue;
-   if (r.right > innerWidth + 1 && !e.closest('.tabs, table')) bad.push('cut off: ' + (e.textContent || e.tagName).slice(0, 40)); }
+   if (r.right > innerWidth + 1 && !e.closest('.tabs, .pages, .track, .answers, .mini')) bad.push('cut off: ' + (e.textContent || e.tagName).slice(0, 40)); }
  for (const e of document.querySelectorAll('body *')) {
    const s = getComputedStyle(e); if (s.textDecorationLine.includes('underline')) bad.push('underlined: ' + e.textContent.slice(0, 30)); }
  for (const e of document.querySelectorAll('select, input[type=checkbox], input[type=date], [title]'))
@@ -66,7 +66,7 @@ def shot(page, name):
 
 
 def nav(page, name):
-    page.locator(".side").get_by_role("button", name=name, exact=True).click()
+    page.locator(".pages").get_by_role("button", name=name, exact=True).click()
 
 
 def choose(page, label, option):
@@ -78,25 +78,30 @@ def choose(page, label, option):
     drop.get_by_role("option", name=option).first.click()
 
 
+def chats(page):
+    nav(page, "Chats")
+    page.locator(".seat").first.wait_for()
+
+
 def test_chats_from_start_to_answers(app):
     page, api, desk = app
-    shot(page, "1-work")
-    nav(page, "Chats")
-    page.get_by_text("Add a chat").click()
+    shot(page, "1-desk")
+    chats(page)
+    page.get_by_role("button", name="Add a chat").click()
     choose(page, "Account", "GE Solutions")
-    page.get_by_role("button", name="Start").click()
+    page.get_by_role("button", name="Start chats").click()
     assert page.locator(".in.wrong").count() == 1
     page.get_by_label("Question", exact=True).fill("What is azolla good for?")
     shot(page, "2-chats")
     desk.on_open = lambda p: setattr(p, "check", len(desk.pages) == 2)
     assert page.locator(".toast.bad").count() == 0, "the error message leaves once the field is filled in"
-    page.get_by_role("button", name="Start").click()
+    page.get_by_role("button", name="Start chats").click()
     page.get_by_text("Human check").wait_for()
     shot(page, "3-needs-you")
     desk.pages[2].check = False
     wait_for(lambda: any(r["status"] == "done" for r in api._runner.items.values()))
     page.get_by_role("tab", name="Finished").click()
-    page.locator(".line").first.click()
+    page.locator(".rail .item").first.click()
     page.locator(".answer pre").first.wait_for()
     assert page.locator(".answer").count() == 3
     shot(page, "4-answers")
@@ -105,37 +110,70 @@ def test_chats_from_start_to_answers(app):
     assert desk.clip.startswith("Answer 1")
     page.get_by_text("Delete", exact=True).click()
     page.get_by_text("Bring it back").click()
-    page.locator(".line").first.wait_for()
+    page.locator(".rail .item").first.wait_for()
+
+
+def test_the_desk_shows_where_it_works(app):
+    page, api, desk = app
+    for name in ("ChatGPT", "Claude", "Notes"):
+        desk.open(name)
+    desk.place(1, "left")
+    desk.place(2, "grid:2/4")
+    desk.place(3, "grid:4/4")
+    api._runner.add("Morning windows", [
+        {"kind": "open", "what": "sheet", "window": "Sheet", "slot": "left"},
+        {"kind": "wait", "seconds": 9000}, {"kind": "paste", "text": "Good morning"},
+        {"kind": "press", "keys": "return"}, {"kind": "me", "message": "Check it"}])
+    page.locator(".mini.here").get_by_text("Sheet").wait_for()
+    page.locator(".block.now").get_by_text("9000 seconds").wait_for()
+    assert page.locator(".block.done").count() == 1
+    box, screen = page.locator(".mini.here").bounding_box(), page.locator(".screen").bounding_box()
+    assert abs(box["width"] / screen["width"] - 0.5) < 0.02, "the small screen shows the real place and size"
+    shot(page, "5-working")
+    page.get_by_role("button", name="Stop", exact=True).click()
+    page.get_by_role("tab", name="Stopped 1").wait_for()
 
 
 def test_pass_along_and_each(app):
     page, api, desk = app
-    nav(page, "Chats")
-    page.get_by_role("tab", name="A question each").click()
+    chats(page)
+    page.get_by_role("radio", name="A question each").click()
     assert page.get_by_label("Its question").count() == 2
-    page.get_by_role("tab", name="Pass answers along").click()
+    page.get_by_role("radio", name="Pass answers along").click()
     choose(page, "How many rounds", "2 rounds")
+    page.get_by_text("Back to ChatGPT, 2 rounds").wait_for()
     page.get_by_label("First question").fill("Write a slogan")
-    shot(page, "5-pass")
-    page.get_by_role("button", name="Start").click()
+    shot(page, "6-pass")
+    page.get_by_role("button", name="Start chats").click()
     wait_for(lambda: any(r["status"] == "done" for r in api._runner.items.values()))
     assert len(desk.pages[1].asked) == 2
 
 
-def test_work_ai_task_with_question(app):
+def test_ai_task_with_question(app):
     page, api, desk = app
-    api._brains.local = FakeBrain(["press #1", 'done "Sent"'])
+    api._brains.local = FakeBrain(["press #1", 'say "Which colour?"', 'done "Sent"'])
     hwnd = desk.open("mail").hwnd
     desk.pages[hwnd].buttons = [("AXButton", "Send", 100, 100)]
-    page.get_by_role("button", name="Start").click()
+    page.get_by_role("button", name="Do it", exact=True).click()
     assert page.locator(".in.wrong").count() == 1
+    nav(page, "Settings")
     page.get_by_label("What should I do?").fill("Send the mail")
-    page.get_by_label("What should I do?").press("Control+Enter")
+    page.get_by_label("What should I do?").press("Enter")
     page.get_by_text("May I do this?").wait_for()
-    shot(page, "6-approve")
+    shot(page, "7-approve")
     page.get_by_role("button", name="Yes, do it").click()
     wait_for(lambda: desk.pages[hwnd].clicked == ["Send"])
+    page.get_by_text("Which colour?").first.wait_for()
+    answer = page.locator(".ask .in")
+    answer.click()
+    for n, word in enumerate(("dark ", "blue ", "please")):  # windows open and move meanwhile
+        page.keyboard.type(word)
+        desk.pages[hwnd].win.x = 20 * n
+        page.wait_for_timeout(900)
+    assert answer.input_value() == "dark blue please"
+    answer.press("Enter")
     page.get_by_role("tab", name="Finished 1").wait_for()
+    assert "dark blue please" in api._brains.local.seen[-1]
 
 
 def test_typing_is_never_lost_while_things_change(app):
@@ -146,12 +184,13 @@ def test_typing_is_never_lost_while_things_change(app):
         page.keyboard.type(word)
         api._runner.add("x", [{"kind": "wait", "seconds": 1}])
         page.wait_for_timeout(900)
+    nav(page, "Chats")
     assert box.input_value() == "one two three"
 
 
 def test_pause_and_stop(app):
     page, api, _ = app
-    page.get_by_role("button", name="Pause everything").click()
+    page.get_by_role("button", name="Pause", exact=True).click()
     page.get_by_role("button", name="Go on").wait_for()
     run_id = api._runner.add("Long wait", [{"kind": "wait", "seconds": 5000}])
     page.get_by_role("button", name="Go on").click()
@@ -165,7 +204,7 @@ def test_saved_task_is_built_kept_and_started(app):
     page.get_by_role("button", name="New task").click()
     page.get_by_role("button", name="Save", exact=True).click()
     assert page.locator(".in.wrong").count() == 1
-    page.get_by_label("Name", exact=True).fill("Notes")
+    page.get_by_placeholder("Example: Morning windows").fill("Notes")
     page.get_by_label("What", exact=True).fill("notepad")
     page.get_by_label("Call this window").fill("Notes")
     page.get_by_text("Add a step").click()
@@ -173,38 +212,53 @@ def test_saved_task_is_built_kept_and_started(app):
     page.locator(".drop").get_by_role("option", name="Paste text").click()
     page.get_by_label("Text", exact=True).fill("milk")
     choose(page, "In which window", "Notes")
-    shot(page, "7-editor")
-    page.get_by_role("button", name="Back").click()
+    page.get_by_role("button", name="Close", exact=True).click()
     page.get_by_text("Leave without saving?").wait_for()
     page.keyboard.press("Escape")
-    page.get_by_role("button", name="Save and start").click()
+    page.get_by_role("button", name="Save", exact=True).click()
+    page.locator(".rail .item.on").get_by_text("Notes").wait_for()
+    shot(page, "8-task")
+    page.locator(".title").get_by_role("button", name="Start").click()
     wait_for(lambda: desk.pages and desk.pages[1].draft == "milk")
     nav(page, "Saved tasks")
-    page.get_by_text("Notes").wait_for()
-    shot(page, "8-saved")
+    page.get_by_role("button", name="Delete", exact=True).click()
+    page.get_by_text("Bring it back").click()
+    page.locator(".rail .item").wait_for()
 
 
 def test_brain_and_settings(app):
     page, api, _ = app
+    from nyenz_agent.paths import data_dir
+    from nyenz_agent.store import write_json
+
+    write_json(data_dir() / "speed.json", {"tiny": {
+        "key": "tiny", "brain": "x", "right": 4, "of": 5, "plain": 1.4, "picture": 13.1, "graphics": True, "error": "", "at": 1797940000}})
     nav(page, "AI brain")
     page.get_by_text("Intel(R) Iris(R) Xe Graphics").wait_for()
     shot(page, "9-brain")
     page.get_by_role("switch", name="Use online brains").click()
     wait_for(lambda: api._settings["online_ok"])
+    page.locator(".lane").first.get_by_text("Asked first").wait_for()
+    shot(page, "10-brain-online")
     nav(page, "Settings")
-    shot(page, "10-settings")
-    for name in ("Graphite night", "Forest and gold"):
+    shot(page, "11-settings")
+    for name in ("Night shift", "Plum and lime"):
         page.get_by_role("button", name=name).click()
-        shot(page, "11-" + name.split()[0].lower())
-    nav(page, "Work")
-    shot(page, "12-forest-work")
-    assert api._settings["theme"] == "forest"
+        shot(page, "12-" + name.split()[0].lower())
+        nav(page, "Chats")
+        page.locator(".seat").first.wait_for()
+        shot(page, "13-" + name.split()[0].lower())
+        nav(page, "Settings")
+    assert api._settings["theme"] == "plum"
 
 
 @pytest.mark.parametrize("width", [430, 700, 1000, 1500])
 def test_every_page_fits(app, width):
-    page, api, _ = app
+    page, api, desk = app
+    desk.open("ChatGPT")
     page.set_viewport_size({"width": width, "height": 680})
-    for name in ("Work", "Chats", "Saved tasks", "Answers", "AI brain", "Settings"):
+    for name in ("Desk", "Chats", "Saved tasks", "Answers", "AI brain", "Settings"):
         nav(page, name)
         shot(page, f"w{width}-{name.replace(' ', '')}")
+        if name == "Chats" and width < 860:  # nothing may be squeezed out of sight here
+            assert page.evaluate("(() => { const e = document.querySelector('.rail .scroll'); return e.scrollHeight - e.clientHeight; })()") <= 1

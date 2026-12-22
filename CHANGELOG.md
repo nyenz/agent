@@ -2,6 +2,18 @@
 
 All notable changes. Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.1.0] - 2026-12-22
+
+The app gets its own identity: a dispatcher's desk.
+
+### Changed
+- **Desk** replaces the Work page. It shows your screen in small, with the real windows in their real places, and a yellow pointer where the agent is working. The steps of the task run underneath as a track. Questions for you appear in the middle of it.
+- **One command bar** at the bottom of every page: write what to do from anywhere and press Enter.
+- **Chats** are drawn as the path the words travel. Each chat says where its answer goes next.
+- **Saved tasks** and **Answers** have a fixed list on the left and the work on the right. Answers stand side by side.
+- **AI brain** shows who is asked first and who takes over, with the speed test numbers on each brain.
+- New colours (petrol and signal yellow), letters and logo. Three finished looks: Dispatch, Night shift, Plum and lime.
+
 ## [1.0.0] - 2026-12-22
 
 A new agent in place of the old one. It works your real screen and your own browser.

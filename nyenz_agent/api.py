@@ -76,7 +76,13 @@ class Api:
                 "settings": dict(self._settings.data), "local": self._engine.status(), "test": test, "update": dict(self._update),
                 "online": [{"id": k, "name": v["name"], "company": v["company"], "has_key": bool(keys.load(k)),
                             "resting": max(0, round(self._brains.online[k].resting_until - time.time()))} for k, v in ONLINE.items()],
-                "brain": self._brain_line(), "warning": r.input_warning, "went_back": self._went_back, "old_results": bool(old_results_dir())}
+                "brain": self._brain_line(), "warning": r.input_warning, "went_back": self._went_back, "desk": self._desk(), "old_results": bool(old_results_dir())}
+
+    def _desk(self) -> dict:
+        try:
+            return self._runner.desk_view()
+        except Exception:  # a window closed while it was read; the next look is in a moment
+            return self._runner._desk_seen[1]
 
     def _brain_line(self) -> dict:
         for brain in self._brains.order():
@@ -87,7 +93,8 @@ class Api:
     @call
     def run(self, run_id):
         with self._runner.lock:
-            return {"run": copy.deepcopy(self._runner._get(run_id))}
+            run = copy.deepcopy(self._runner._get(run_id))
+        return {"run": run | {"labels": [steps_mod.describe(s) for s in run["steps"]]}}
 
     @call
     def browsers(self):

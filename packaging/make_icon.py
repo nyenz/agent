@@ -1,15 +1,15 @@
-"""Draw Nyenz Agent's icon (navy tile, one tangerine point fanning out to three) and save every size the
-installers need. Run from the repo root:  python packaging/make_icon.py   (needs Pillow; not a runtime dependency)."""
+"""Draw Nyenz Agent's icon: two windows on a petrol tile and the agent's yellow pointer working in the front one.
+Run from the repo root:  python packaging/make_icon.py   (needs Pillow; not a runtime dependency)."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw
 
 OUT = Path(__file__).resolve().parent / "icons"
-NAVY_TOP, NAVY_BOTTOM = (0x1A, 0x3F, 0x80), (0x0B, 0x22, 0x50)
-TANGERINE, CREAM = (0xF2, 0x6A, 0x0D), (0xFF, 0xFF, 0xFC)
+TILE_TOP, TILE_BOTTOM = (0x1F, 0x66, 0x62), (0x0A, 0x2E, 0x2C)
+YELLOW, LIGHT, SHADE = (0xFF, 0xC6, 0x2E), (0xF4, 0xF8, 0xF6), (0x0A, 0x2E, 0x2C)
 S = 1024  # drawn large, then scaled down for crisp edges
 
 
@@ -18,7 +18,7 @@ def tile() -> Image.Image:
     px = grad.load()
     for y in range(S):
         t = y / (S - 1)
-        row = tuple(round(a + (b - a) * t) for a, b in zip(NAVY_TOP, NAVY_BOTTOM, strict=True))
+        row = tuple(round(a + (b - a) * t) for a, b in zip(TILE_TOP, TILE_BOTTOM, strict=True))
         for x in range(S):
             px[x, y] = row
     mask = Image.new("L", (S, S), 0)
@@ -36,16 +36,18 @@ def tile() -> Image.Image:
 def mark(img: Image.Image) -> Image.Image:
     layer = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
-    src = (300, 512)
-    ends = [(724, 300), (724, 512), (724, 724)]
-    for end in ends:
-        d.line([src, end], fill=(*CREAM, 235), width=46)
-    for x, y in ends:
-        d.ellipse((x - 62, y - 62, x + 62, y + 62), fill=CREAM)
-    glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    ImageDraw.Draw(glow).ellipse((src[0] - 130, src[1] - 130, src[0] + 130, src[1] + 130), fill=(*TANGERINE, 120))
-    layer = Image.alpha_composite(glow.filter(ImageFilter.GaussianBlur(40)), layer)
-    ImageDraw.Draw(layer).ellipse((src[0] - 96, src[1] - 96, src[0] + 96, src[1] + 96), fill=TANGERINE)
+    d.rounded_rectangle((210, 236, 650, 586), radius=54, outline=(*LIGHT, 150), width=40)  # the window behind
+    d.rounded_rectangle((352, 372, 828, 760), radius=58, fill=(*SHADE, 255))
+    d.rounded_rectangle((372, 392, 808, 740), radius=50, fill=LIGHT)  # the window in front
+    d.rounded_rectangle((372, 392, 808, 478), radius=50, fill=(0xB9, 0xCD, 0xC8))
+    d.rectangle((372, 440, 808, 478), fill=(0xB9, 0xCD, 0xC8))
+    tip = (560, 540)
+    shape = [(0, 0), (0, 286), (72, 220), (122, 330), (182, 303), (133, 196), (230, 190)]
+    points = [(tip[0] + x, tip[1] + y) for x, y in shape]
+    d.line([*points, points[0], points[1]], fill=SHADE, width=62, joint="curve")
+    for x, y in points:
+        d.ellipse((x - 31, y - 31, x + 31, y + 31), fill=SHADE)
+    d.polygon(points, fill=YELLOW)
     return Image.alpha_composite(img, layer)
 
 
@@ -55,7 +57,7 @@ def main() -> None:
     art.resize((512, 512), Image.LANCZOS).save(OUT / "agent.png")
     art.resize((256, 256), Image.LANCZOS).save(OUT / "agent-256.png")
     art.save(OUT / "agent.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
-    art.save(OUT / "agent.icns")
+    art.resize((256, 256), Image.LANCZOS).save(OUT.parent.parent / "nyenz_agent" / "ui" / "icon.png")
     print("icons written to", OUT)
 
 

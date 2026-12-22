@@ -92,12 +92,14 @@ function pick(value, options, set, { place = "Choose", disabled } = {}) {
     $("#layer").append(box); el.classList.add("open"); (box.querySelector(".on") || box.firstChild)?.focus();
     setTimeout(() => document.addEventListener("pointerdown", away)); document.addEventListener("keydown", key); addEventListener("resize", closeDrop);
     openDrop = () => { box.remove(); el.classList.remove("open"); document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", key); removeEventListener("resize", closeDrop); };
+    openDrop.at = el; openDrop.top = el.getBoundingClientRect().top;
   };
   el.addEventListener("click", open);
   show();
   return el;
 }
-document.addEventListener("scroll", (e) => { if (openDrop && !e.target.classList?.contains("drop")) closeDrop(); }, true);
+// a list closes only when its button really moved away under it
+document.addEventListener("scroll", () => { if (openDrop && Math.abs(openDrop.at.getBoundingClientRect().top - openDrop.top) > 4) closeDrop(); }, true);
 
 function tabs(value, options, set) {
   const el = h("div", { class: "tabs", role: "tablist" }, options.map((o) => h("button", { class: "tab" + (o.id === value ? " on" : ""), role: "tab", "aria-selected": String(o.id === value), onclick: () => {

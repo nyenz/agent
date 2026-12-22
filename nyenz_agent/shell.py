@@ -13,7 +13,7 @@ from .desktop import autostart, real_desktop
 from .store import Settings
 
 log = logging.getLogger(__name__)
-BACK = {"cream": "#F2F2EC", "graphite": "#17181B", "forest": "#EEF1EA"}
+BACK = {"dispatch": "#EBEFED", "night": "#111716", "plum": "#F0ECF0"}
 
 
 def _dark_title(window, theme: str) -> None:
@@ -22,7 +22,7 @@ def _dark_title(window, theme: str) -> None:
         return
     import ctypes
 
-    colour = {"cream": 0x0050220B, "graphite": 0x00131110, "forest": 0x00263A1F}.get(theme, 0)
+    colour = {"dispatch": 0x0030320C, "night": 0x00171F1E, "plum": 0x003A1D34}.get(theme, 0)
     try:
         hwnd = window.native.Handle.ToInt64()
         for attribute, value in ((20, 1), (35, colour), (36, 0x00F4F7F8)):

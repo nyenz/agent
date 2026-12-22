@@ -17,12 +17,14 @@ It replaces the old version. Answers saved by the old version stay in `%APPDATA%
 
 | Page | What it is for |
 |---|---|
-| Work | Say what to do, see what is running, answer questions, stop or pause |
+| Desk | Your screen in small, where the agent works, the steps, its questions, and the line of tasks |
 | Chats | Ask up to 6 chats the same question, ask each its own, or pass answers from one chat to the next for several rounds |
 | Saved tasks | Build a task from steps once, then start it with one press |
 | Answers | Everything the tasks brought back, side by side |
 | AI brain | Download the free AI for this laptop, add free online brains, test their speed |
 | Settings | Look, start with Windows, keep awake, updates |
+
+The bar at the bottom of every page is where you say what to do.
 
 ## When a page asks "Verify you are human"
 
