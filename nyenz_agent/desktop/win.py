@@ -18,7 +18,7 @@ from ..freefall._win32 import ensure_dpi_aware
 from ..freefall.act.windows import WindowsBackend
 from ..freefall.elements import ElementTable, parse_table
 from ..freefall.types import DisplayGeometry, Frame
-from .base import Box, DesktopError, Look, Win, pick_chat_box, slot_rect
+from .base import Box, DesktopError, Look, Win, fit_rect, pick_chat_box, slot_rect
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +51,41 @@ kernel32.OpenProcess.restype = wintypes.HANDLE
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
 dwmapi.DwmGetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
+
+
+
+class MonitorInfo(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT), ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+
+user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+user32.MonitorFromWindow.restype = wintypes.HANDLE
+user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MonitorInfo)]
+user32.IsZoomed.argtypes = [wintypes.HWND]
+
+
+def _window_and_area(hwnd: int) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]]:
+    r, info = wintypes.RECT(), MonitorInfo(cbSize=ctypes.sizeof(MonitorInfo))
+    user32.GetWindowRect(hwnd, ctypes.byref(r))
+    user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info))  # 2: the nearest screen
+    a = info.rcWork
+    return (r.left, r.top, r.right - r.left, r.bottom - r.top), (a.left, a.top, a.right - a.left, a.bottom - a.top)
+
+
+def fit_on_screen(hwnd: int, centre: bool = False) -> None:
+    """The app's own window is never partly off the screen or under the taskbar."""
+    if user32.IsZoomed(hwnd) or user32.IsIconic(hwnd):
+        return
+    now, area = _window_and_area(hwnd)
+    want = fit_rect(now, area, centre)
+    if want != now:
+        user32.SetWindowPos(hwnd, None, *want, 0x0014)
+
+
+def is_inside(hwnd: int) -> bool:
+    now, area = _window_and_area(hwnd)
+    return fit_rect(now, area) == now
+
 
 CF_UNICODETEXT = 13
 # UI Automation numbers (stable, documented)

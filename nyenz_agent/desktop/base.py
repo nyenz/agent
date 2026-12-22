@@ -59,6 +59,16 @@ class Look:
 SLOTS = ("left", "right", "full", "as_is")
 
 
+def fit_rect(window: tuple[int, int, int, int], area: tuple[int, int, int, int], centre: bool = False) -> tuple[int, int, int, int]:
+    """Where a window (left, top, width, height) must go so all of it is inside the free part of the screen."""
+    x, y, w, h = window
+    left, top, width, height = area
+    w, h = min(w, width), min(h, height)
+    if centre:
+        return left + (width - w) // 2, top + (height - h) // 2, w, h
+    return max(left, min(x, left + width - w)), max(top, min(y, top + height - h)), w, h
+
+
 def slot_rect(slot: str, area: tuple[int, int, int, int]) -> tuple[int, int, int, int] | None:
     """'left', 'right', 'full', or 'grid:2/5' (second of five) inside the free screen area."""
     x, y, w, h = area

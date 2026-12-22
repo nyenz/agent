@@ -38,7 +38,7 @@ def run(background: bool, listen) -> int:
 
     settings = Settings()
     icon_image = Image.open(paths.ui_dir() / "icon.png")
-    state = {"quitting": False, "hidden": background, "told": False}
+    state = {"quitting": False, "hidden": background, "told": False, "placed": False}
     tray: pystray.Icon | None = None
 
     def notify(title: str, text: str) -> None:
@@ -56,10 +56,22 @@ def run(background: bool, listen) -> int:
                                    background_color=BACK[settings["theme"]], text_select=True)
     api._window = window
 
+    def fit() -> None:
+        if sys.platform != "win32":
+            return
+        try:
+            from .desktop.win import fit_on_screen
+
+            fit_on_screen(int(window.native.Handle.ToInt64()), centre=not state["placed"])
+            state["placed"] = True
+        except Exception:
+            log.exception("The window could not be moved into view")
+
     def show(*_args) -> None:
         state["hidden"] = False
         window.show()
         window.restore()
+        fit()
 
     def quit_all(*_args) -> None:
         state["quitting"] = True
@@ -79,7 +91,7 @@ def run(background: bool, listen) -> int:
         return False
 
     window.events.closing += closing
-    window.events.shown += lambda: _dark_title(window, settings["theme"])
+    window.events.shown += lambda: (_dark_title(window, settings["theme"]), background or fit())
     api._quit, api._hidden = quit_all, lambda: state["hidden"]
     tray = pystray.Icon("nyenz-agent", icon_image, APP_NAME, pystray.Menu(
         pystray.MenuItem("Open", show, default=True),
