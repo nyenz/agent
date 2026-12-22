@@ -1,4 +1,4 @@
-"""Where Nyenz Agent keeps things. Program files and personal data never share a folder."""
+"""Where Nyenz Automation Agent keeps things. Program files and personal data never share a folder."""
 
 from __future__ import annotations
 

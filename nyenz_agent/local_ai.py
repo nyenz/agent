@@ -110,7 +110,7 @@ def parse_devices(output: str) -> list[dict]:
 
 
 def _tie_to_us(process: subprocess.Popen) -> None:
-    """On Windows: if Nyenz Agent ends for any reason, Windows ends the engine too."""
+    """On Windows: if Nyenz Automation Agent ends for any reason, Windows ends the engine too."""
     if sys.platform != "win32":
         return
     import ctypes

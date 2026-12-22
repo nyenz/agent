@@ -75,7 +75,7 @@ def run(background: bool, listen) -> int:
         threading.Thread(target=window.hide, daemon=True).start()
         if not state["told"]:
             state["told"] = True
-            notify("Still here", "Nyenz Agent keeps working beside the clock. Right-click its icon to close it fully.")
+            notify("Still here", "Nyenz Automation Agent keeps working beside the clock. Right-click its icon to close it fully.")
         return False
 
     window.events.closing += closing

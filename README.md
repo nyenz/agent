@@ -1,10 +1,10 @@
-# Nyenz Agent
+# Nyenz Automation Agent
 
 An agent for Windows that works your real screen. It opens windows, asks your AI chats, copies answers from one to the next, and does small jobs you describe in your own words. It uses your own browser, where you are signed in already.
 
 ## Install
 
-1. Open the [Releases page](https://github.com/nyenz/agent/releases/latest) and click **FanOut-Setup-x.y.z.exe**. (The file keeps the old name so older versions can find it.)
+1. Open the [Releases page](https://github.com/nyenz/agent/releases/latest) and click **Nyenz-Automation-Agent-Setup-x.y.z.exe**. (The FanOut-Setup file beside it is the same thing. Installed apps use it to update themselves.)
 2. Double-click it in your **Downloads** folder.
 3. If a blue box appears, press **More info**, then **Run anyway**. It shows because the installer has no paid certificate.
 4. Press **Install**. The app opens by itself.

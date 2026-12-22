@@ -9,12 +9,18 @@ $env:NYENZ_AGENT_HOME = "$env:RUNNER_TEMP\agent-data"
 # the old version (0.2.x, called FanOut) is replaced and its data is left alone
 New-Item -ItemType Directory -Force $dir, "$env:APPDATA\FanOut\results" | Out-Null
 "old" | Set-Content "$dir\FanOut.exe"; "my answer" | Set-Content "$env:APPDATA\FanOut\results\a.md"
+$menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs"; $desk = [Environment]::GetFolderPath("Desktop")
+"old" | Set-Content "$menu\Nyenz Agent.lnk"; "old" | Set-Content "$desk\Nyenz Agent.lnk"
 Check ((Setup $setup) -eq 0) "installs without questions over the old version"
 Check (Test-Path $app) "the program is there"
 Check (-not (Test-Path "$dir\FanOut.exe")) "the old program is gone"
 Check ((Get-Content "$env:APPDATA\FanOut\results\a.md") -eq "my answer") "old answers are untouched"
-Check (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Nyenz Agent.lnk") "Start menu shortcut"
-Check (Test-Path (Join-Path ([Environment]::GetFolderPath("Desktop")) "Nyenz Agent.lnk")) "Desktop shortcut"
+Check (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Nyenz Automation Agent.lnk") "Start menu shortcut"
+Check (Test-Path (Join-Path ([Environment]::GetFolderPath("Desktop")) "Nyenz Automation Agent.lnk")) "Desktop shortcut"
+Check (-not ((Test-Path "$menu\Nyenz Agent.lnk") -or (Test-Path "$desk\Nyenz Agent.lnk"))) "no shortcut with the old name is left"
+Check ((Get-Item $app).VersionInfo.FileDescription -eq "Nyenz Automation Agent") "Windows shows the new name for the program"
+$list = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" | Where-Object DisplayName -like "*Nyenz*"
+Check (@($list).Count -eq 1 -and $list.DisplayName -eq "Nyenz Automation Agent") "one entry in the Apps list, with the new name"
 Check ((Start-Process $app "--self-test" -Wait -PassThru).ExitCode -eq 0) "the installed app passes its own test"
 
 # the real window, every page

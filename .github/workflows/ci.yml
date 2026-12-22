@@ -70,4 +70,4 @@ jobs:
         if: always()
         with: { name: windows-pictures, path: shots, retention-days: 7 }
       - uses: actions/upload-artifact@v4
-        with: { name: installer, path: "dist/FanOut-Setup-*", retention-days: 14 }
+        with: { name: installer, path: "dist/Nyenz-Automation-Agent-Setup-*", retention-days: 14 }

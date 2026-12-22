@@ -135,7 +135,7 @@ class Ctx:
             r.answer = None
         self.log(message, "ask")
         self.save()
-        r.notify("Nyenz Agent needs you", message)
+        r.notify("Nyenz Automation Agent needs you", message)
         try:
             answer = self._wait_for_person(solved)
         except Parked:

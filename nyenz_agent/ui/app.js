@@ -42,7 +42,7 @@ function go(to) {
 }
 function drawTop() {
   const n = waiting();
-  $("#top").replaceChildren(h("div", { class: "brand" }, h("img", { src: "icon.png", alt: "" }), h("span", {}, "Nyenz Agent")),
+  $("#top").replaceChildren(h("div", { class: "brand" }, h("img", { src: "icon.png", alt: "" }), h("span", { "aria-label": "Nyenz Automation Agent" }, h("small", {}, "Nyenz"), "Automation Agent")),
     h("nav", { class: "pages", "aria-label": "Pages" }, Object.entries(PAGES).map(([id, p]) => h("button", { class: "nav" + (id === page ? " on" : ""), "aria-label": p.name, "aria-current": id === page ? "page" : null, onclick: () => go(id) },
       icon(p.ic), h("span", {}, p.name), id === "desk" && n > 0 && h("b", {}, n)))),
     btn(S.paused ? "Go on" : "Pause", async () => { await ask("pause", !S.paused); await refresh(); }, { ic: S.paused ? "play" : "pause", small: true }));

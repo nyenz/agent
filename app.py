@@ -1,4 +1,4 @@
-"""Nyenz Agent.
+"""Nyenz Automation Agent.
 
     app.py                 open the app
     app.py --background    start beside the clock, without a window (used when Windows starts)
@@ -117,7 +117,7 @@ def main() -> int:
         return run(background=args.background, listen=listen)
     except Exception:
         log.exception("The app could not open")
-        tell("Nyenz Agent could not open. If it keeps happening, install it again: your tasks and answers are kept.")
+        tell("Nyenz Automation Agent could not open. If it keeps happening, install it again: your tasks and answers are kept.")
         return 1
 
 

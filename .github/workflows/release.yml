@@ -34,8 +34,8 @@ jobs:
         run: |
           python packaging/release_notes.py "$GITHUB_REF_NAME" > notes.md
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/FanOut-Setup-* --clobber
-            gh release edit "$GITHUB_REF_NAME" --title "Nyenz Agent $GITHUB_REF_NAME" --notes-file notes.md --latest
+            gh release upload "$GITHUB_REF_NAME" dist/*-Setup-* --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "Nyenz Automation Agent $GITHUB_REF_NAME" --notes-file notes.md --latest
           else
-            gh release create "$GITHUB_REF_NAME" dist/FanOut-Setup-* --title "Nyenz Agent $GITHUB_REF_NAME" --notes-file notes.md --latest
+            gh release create "$GITHUB_REF_NAME" dist/*-Setup-* --title "Nyenz Automation Agent $GITHUB_REF_NAME" --notes-file notes.md --latest
           fi

@@ -1,4 +1,4 @@
-"""Nyenz Agent: works your real screen, windows and chats for you."""
+"""Nyenz Automation Agent: works your real screen, windows and chats for you."""
 
-__version__ = "1.1.0"
-APP_NAME = "Nyenz Agent"
+__version__ = "1.2.0"
+APP_NAME = "Nyenz Automation Agent"
