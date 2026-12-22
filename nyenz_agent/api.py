@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import copy
 import functools
+import hashlib
+import json
 import logging
 import os
 import re
@@ -59,12 +61,34 @@ class Api:
         self._went_back = note.read_text(encoding="utf-8", errors="replace").strip()[:20] if getattr(sys, "frozen", False) and note.is_file() else ""
         self._window = None
         self._quit = lambda: None
-        self._hidden = lambda: False
+        self._hidden = lambda: False  # closed to the icon beside the clock
+        self._unseen = lambda: False  # closed or minimised
         self._runner.start()
 
     # ------------------------------------------------------------ what the screens show
     @call
+    def poll(self, stamp="", page="desk"):
+        """What the open window asks again and again. Nothing new: a few bytes go back.
+
+        Nobody looking: nothing is read (only the very first time, so the screens can start)."""
+        if stamp and self._unseen():
+            return {"hidden": True, "same": True}
+        now = self._state(page == "desk") | {"full": self._full()}
+        new = hashlib.blake2b(json.dumps(now, sort_keys=True, default=str).encode(), digest_size=12).hexdigest()
+        return {"same": True} if stamp == new else now | {"stamp": new}
+
+    def _full(self) -> dict | None:
+        """The running task with its steps and log."""
+        r = self._runner
+        with r.lock:
+            run = copy.deepcopy(r.items.get(r.current))
+        return run | {"labels": [steps_mod.describe(s) for s in run["steps"]]} if run else None
+
+    @call
     def state(self):
+        return self._state(True)
+
+    def _state(self, with_desk: bool) -> dict:
         r = self._runner
         with r.lock:
             runs = sorted(r.items.values(), key=lambda i: i["created"], reverse=True)[:200]
@@ -76,7 +100,8 @@ class Api:
                 "settings": dict(self._settings.data), "local": self._engine.status(), "test": test, "update": dict(self._update),
                 "online": [{"id": k, "name": v["name"], "company": v["company"], "has_key": bool(keys.load(k)),
                             "resting": max(0, round(self._brains.online[k].resting_until - time.time()))} for k, v in ONLINE.items()],
-                "brain": self._brain_line(), "warning": r.input_warning, "went_back": self._went_back, "desk": self._desk(), "old_results": bool(old_results_dir())}
+                "brain": self._brain_line(), "warning": r.input_warning, "went_back": self._went_back, "desk": self._desk() if with_desk else r._desk_seen[1],
+                "old_results": bool(old_results_dir())}
 
     def _desk(self) -> dict:
         try:

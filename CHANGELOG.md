@@ -2,6 +2,14 @@
 
 All notable changes. Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.2.1] - 2026-12-22
+
+### Improved
+- Much less work when there is nothing to do. The screens get a few bytes when nothing changed, and nothing is read while the window is closed or minimised.
+- Saved keys, the model files and the names of open programs are looked up when they change, not more than once a second.
+- With an online brain, every step reads the window once instead of twice.
+- Every version is now weighed on a real Windows machine, and one that got heavy when idle is refused.
+
 ## [1.2.0] - 2026-12-22
 
 ### Changed

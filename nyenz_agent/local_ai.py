@@ -146,6 +146,7 @@ class LocalAI:
         self.devices: list[dict] | None = None
         self.download: dict | None = None  # {model, done, total, speed, error, stop}
         self.last_error = ""
+        self.changes, self._disk = 0, None
         threading.Thread(target=self._sweep, name="engine-sweeper", daemon=True).start()
 
     # ------------------------------------------------------------ status
@@ -173,12 +174,21 @@ class LocalAI:
                 return []
         return self.devices
 
+    def _on_disk(self) -> tuple[dict, int]:
+        """Which models are here, and the free space. Looked up again after 5 seconds or when a download or removal changed it."""
+        state = self.download or {}
+        mark = (state.get("model"), state.get("finished"), state.get("error"), self.changes)
+        if self._disk is None or self._disk[0] != mark or time.monotonic() - self._disk[1] > 5:
+            self._disk = (mark, time.monotonic(), {key: installed(key) for key in MODELS}, shutil.disk_usage(models_dir()).free // 10**8 * 10**8)
+        return self._disk[2], self._disk[3]
+
     def status(self) -> dict:
-        models = [{"id": key, "name": m["name"], "label": m["label"], "about": m["about"], "size": size_of(key), "installed": installed(key),
+        here, free = self._on_disk()
+        models = [{"id": key, "name": m["name"], "label": m["label"], "about": m["about"], "size": size_of(key), "installed": here[key],
                    "chosen": key == self.settings["local_model"]} for key, m in MODELS.items()]
         download = {k: v for k, v in self.download.items() if k != "stop"} if self.download else None
         return {"models": models, "download": download, "running": bool(self.process and self.process.poll() is None),
-                "on_graphics": self.on_graphics, "graphics": self.devices, "error": self.last_error, "free": shutil.disk_usage(models_dir()).free}
+                "on_graphics": self.on_graphics, "graphics": self.devices, "error": self.last_error, "free": free}
 
     # ------------------------------------------------------------ download
     def start_download(self, model: str) -> None:
@@ -232,6 +242,7 @@ class LocalAI:
         if self.running_model == model:
             self.stop()
         shutil.rmtree(folder_of(model), ignore_errors=True)
+        self.changes += 1
 
     # ------------------------------------------------------------ engine
     def start(self) -> None:

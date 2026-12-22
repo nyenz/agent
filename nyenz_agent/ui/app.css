@@ -213,4 +213,5 @@ h1, h2, h3 { font: 600 19px/1.25 var(--slab); overflow-wrap: anywhere; } h1 { fo
   .main:has(> .split) { overflow: auto; align-content: start; } .split, .split.right { height: auto; grid-template-columns: minmax(0, 1fr); } .pane { overflow: visible; } .split { grid-template-rows: none; grid-auto-rows: max-content; } .rail { height: max-content; } .rail .scroll { flex: none; max-height: 300px; } .rail .scroll:has(.modes) { max-height: none; }
   .desk { height: 420px; } .answers { min-height: 320px; } .set { flex-wrap: wrap; } .set .side-c { flex-basis: 100%; } .step .inner { grid-template-columns: minmax(0, 1fr); } .acts { justify-content: flex-end; }
 }
+.asleep * { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

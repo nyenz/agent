@@ -38,6 +38,7 @@ function go(to) {
   closeDrop(); page = to; live = [];
   $("#main").replaceChildren(...PAGES[to].draw());
   $("#main").scrollTop = 0;
+  if (to === "desk" && window.nyenzReady) refresh(); // the small screen is only kept up to date while it shows
   drawTop();
 }
 function drawTop() {
@@ -340,13 +341,15 @@ function drawSettings() {
 
 // ------------------------------------------------------------------ keeping up to date
 function redraw() { for (const f of [...live]) f(); }
-let asked = 0, topSeen = "", pinged = new Set();
+let asleep = false, rouse = null, asked = 0, topSeen = "", pinged = new Set();
 async function refresh() {
   const mine = ++asked;
-  let r, d = null;
-  try { r = await window.pywebview.api.state(); if (r.ok && r.current) { d = await window.pywebview.api.run(r.current); } } catch { return; }
+  let r;
+  try { r = await window.pywebview.api.poll(S ? S.stamp : "", page); } catch { return; }
   if (!r.ok || mine < asked) return; // an older answer never replaces a newer one
-  S = r; full = d?.ok ? d.run : null;
+  asleep = !!r.hidden; document.documentElement.classList.toggle("asleep", asleep);
+  if (r.same) { if (!asleep && S) redraw(); return; }
+  S = r; full = r.full;
   document.documentElement.classList.toggle("calm", !!S.settings.calm);
   for (const run of runs()) if (run.ask && !pinged.has(run.id + run.ask.since)) { pinged.add(run.id + run.ask.since); if (page !== "desk") toast(`${run.name} needs you`, "wait", { name: "Show", run: () => go("desk") }); }
   const now = JSON.stringify([waiting(), S.paused]);
@@ -359,7 +362,8 @@ async function begin() {
   document.documentElement.dataset.theme = S.settings.theme;
   document.addEventListener("contextmenu", (e) => { if (!e.target.closest(".in, pre")) e.preventDefault(); });
   drawCommand(); go("desk");
-  (async function loop() { for (;;) { await new Promise((k) => setTimeout(k, document.hidden ? 2500 : 700)); await refresh(); } })();
+  (async function loop() { for (;;) { await new Promise((k) => { rouse = k; setTimeout(k, asleep || document.hidden ? 5000 : 700); }); await refresh(); } })();
+  window.nyenzWake = () => rouse?.(); document.addEventListener("visibilitychange", () => document.hidden || rouse?.());
   window.nyenzReady = true;
 }
 if (window.pywebview?.api?.state) begin(); else window.addEventListener("pywebviewready", begin);

@@ -240,3 +240,46 @@ def test_window_always_fits_the_screen():
     assert fit_rect((-50, -20, 1500, 900), area) == (0, 0, 1024, 720)
     assert fit_rect((900, 0, 424, 620), area, centre=True) == (300, 50, 424, 620)
     assert fit_rect((0, 0, 500, 500), (-1366, 0, 1366, 728)) == (-500, 0, 500, 500)  # a second screen on the left
+
+
+def test_the_window_asks_for_news_cheaply(tmp_path, monkeypatch):
+    from fakes import FakeDesktop
+
+    from nyenz_agent.api import Api
+
+    monkeypatch.setenv("NYENZ_AGENT_HOME", str(tmp_path))
+    desk = FakeDesktop()
+    api = Api(desk, watch_input=False)
+    try:
+        first = api.poll("", "desk")
+        assert first["stamp"] and first["desk"]["screen"] and first["full"] is None
+        assert api.poll(first["stamp"], "desk") == {"ok": True, "same": True}
+        api.set("calm", True)
+        second = api.poll(first["stamp"], "desk")
+        assert second["settings"]["calm"] is True and second["stamp"] != first["stamp"]
+
+        def never(*_a):
+            raise AssertionError("nothing may be read while nobody looks")
+
+        monkeypatch.setattr(api, "_state", never)
+        api._unseen = lambda: True
+        assert api.poll(second["stamp"], "desk") == {"ok": True, "hidden": True, "same": True}
+        monkeypatch.undo()
+        assert api.poll("", "desk")["stamp"]  # started beside the clock: the screens can still begin
+    finally:
+        api._close()
+
+
+def test_keys_are_unlocked_only_when_they_change(tmp_path, monkeypatch):
+    monkeypatch.setenv("NYENZ_AGENT_HOME", str(tmp_path))
+    name = next(iter(keys.NAMES))
+    assert keys.load(name) == ""
+    keys.save(name, "first-key-123456")
+    assert keys.load(name) == "first-key-123456"
+    reads, real = [], keys.read_json
+    monkeypatch.setattr(keys, "read_json", lambda *a: reads.append(1) or real(*a))
+    assert keys.load(name) == "first-key-123456" and not reads
+    keys.save(name, "other-key-1234567")
+    assert keys.load(name) == "other-key-1234567"
+    keys.save(name, "")
+    assert keys.load(name) == ""

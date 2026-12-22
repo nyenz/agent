@@ -121,6 +121,23 @@ def _uia():
     return _local.uia, _local.mod
 
 
+_exes: dict[tuple[int, int], tuple[float, str]] = {}
+
+
+def _exe_for(hwnd: int, pid: int) -> str:
+    """The program behind a window. It can't change while the window lives, so Windows is asked once a minute, not every look."""
+    now = time.monotonic()
+    known = _exes.get((hwnd, pid))
+    if known and now - known[0] < 60:
+        return known[1]
+    if len(_exes) > 300:
+        _exes.clear()
+    name = _exe_of(pid)
+    if name:
+        _exes[hwnd, pid] = (now, name)
+    return name
+
+
 def _exe_of(pid: int) -> str:
     handle = kernel32.OpenProcess(0x1000, False, pid)
     if not handle:
@@ -159,7 +176,7 @@ class WindowsDesktop:
         win = Win(int(hwnd), title.value, "", rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, bool(user32.IsIconic(hwnd)))
         if pid.value == os.getpid():
             return None  # our own window is never a target
-        win.exe = _exe_of(pid.value)
+        win.exe = _exe_for(int(hwnd), pid.value)
         return win
 
     def windows(self) -> list[Win]:

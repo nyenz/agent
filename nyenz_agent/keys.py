@@ -50,7 +50,22 @@ def save(name: str, value: str) -> None:
     write_json(_path(), stored)
 
 
+_seen: tuple = ()  # (the key file's mark, what it held): unlocked again only when the file changed
+
+
 def load(name: str) -> str:
+    global _seen
+    try:
+        at = _path().stat()
+        mark = (str(_path()), at.st_mtime_ns, at.st_size)
+    except OSError:
+        return ""
+    if not _seen or _seen[0] != mark:
+        _seen = (mark, {n: _load(n) for n in NAMES})
+    return _seen[1].get(name, "")
+
+
+def _load(name: str) -> str:
     raw = read_json(_path(), {}).get(name, "")
     try:
         if raw.startswith("dpapi:") and sys.platform == "win32":
