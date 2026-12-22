@@ -2,6 +2,30 @@
 
 All notable changes. Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.0.0] - 2026-12-22
+
+A new agent in place of the old one. It works your real screen and your own browser.
+
+### Added
+- **Your own browser.** Chats open in the Brave, Chrome, Edge or Firefox you already use, with the account you choose. If a page asks "Verify you are human", you click it and the agent goes on by itself.
+- **Chats:** the same question to up to 6 chats, a question each, or answers passed from chat to chat for up to 10 rounds.
+- **Work:** say what to do in your own words. Simple commands need no AI.
+- **Saved tasks:** build a task from steps and start it with one press.
+- **AI on this laptop:** Qwen 3.5 in three sizes, downloaded once, on the graphics chip. **Online:** Gemini and OpenRouter with your own free key.
+- **Speed test** that shows how fast each brain is and how often it is right.
+- Works beside the clock, starts with Windows if you want, keeps the laptop awake while working, and goes on after a power cut.
+- Esc twice stops everything. It waits while you use the mouse, and asks before sending, deleting or paying in AI jobs.
+- Three finished looks: Cream and navy, Graphite night, Forest and gold.
+- Updates keep a copy of the version you have and put it back if the new one fails its test.
+
+### Changed
+- The old browser-controlling app is gone. Its saved answers are kept and can be opened from the Answers page.
+- Windows only for now.
+
+### Known limits
+- Not yet tried on the owner's laptop, on real chat sites or with real online keys.
+- It can't work while the laptop is locked.
+
 ## [0.2.1] - 2026-11-27
 
 Compatibility mode for sites that ask you to prove you are human.

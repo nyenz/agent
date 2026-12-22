@@ -1,0 +1,410 @@
+"""The worker: one task at a time, saved after every step, so a power cut never loses the place."""
+
+from __future__ import annotations
+
+import copy
+import logging
+import threading
+import time
+from collections.abc import Callable
+
+from . import steps as steps_mod
+from .brains import BrainError, Brains
+from .desktop.base import DesktopError, StopRun
+from .freefall.act.interrupt import UserInputMonitor
+from .freefall.safety.killswitch import KillSwitch
+from .store import Folder, Settings
+
+log = logging.getLogger(__name__)
+OPEN = {"queued", "running", "needs_you", "parked"}
+IDLE_AFTER = 1.5  # seconds without the person touching the mouse or keyboard before the agent goes on
+
+
+class Parked(Exception):
+    """The task waits for the person while the next one runs."""
+
+
+class Ctx:
+    """What a step may use."""
+
+    def __init__(self, runner: Runner, run: dict) -> None:
+        self.runner, self.run = runner, run
+        self.desk, self.brains, self.settings = runner.desk, runner.brains, runner.settings
+        self.windows: dict[str, int] = {}
+
+    @property
+    def saved(self) -> dict[str, str]:
+        return self.run.setdefault("saved", {})
+
+    def patience(self, seconds: float) -> float:
+        return seconds * self.runner.speed
+
+    def sleep(self, seconds: float) -> None:
+        end = time.monotonic() + seconds * self.runner.speed
+        while True:
+            self.check()
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(0.1, left))
+
+    def check(self) -> None:
+        """Stops, pauses and a locked laptop are noticed here, between any two actions."""
+        r = self.runner
+        told = ""
+        while True:
+            if r.stop_flag.is_set():
+                raise StopRun
+            why = "Paused" if r.paused else "The laptop is locked. I go on when you unlock it" if r.is_locked() else ""
+            if not why:
+                break
+            if why != told:
+                self.status(why)
+                told = why
+            time.sleep(0.1)
+        if told:
+            self.status("Working")
+
+    def hold_for_person(self) -> None:
+        """Never fight over the mouse: while the person is using it, wait."""
+        self.check()
+        told = False
+        while (idle := self.runner.person_idle()) < IDLE_AFTER:
+            if not told:
+                self.status("You are using the mouse or keyboard. I go on when you stop")
+                told = True
+            time.sleep(min(0.2, IDLE_AFTER - idle))
+            self.check()
+        if told:
+            self.status("Working")
+
+    def log(self, text: str, tone: str = "") -> None:
+        with self.runner.lock:
+            lines = self.run.setdefault("log", [])
+            lines.append({"t": time.time(), "text": text[:400], "tone": tone, "step": self.run.get("at", 0)})
+            del lines[:-400]
+        self.runner.bump()
+
+    def status(self, text: str) -> None:
+        with self.runner.lock:
+            self.run["now"] = text
+        self.runner.bump()
+
+    def took(self, brain: str, seconds: float) -> None:
+        with self.runner.lock:
+            self.run["brain"], self.run["brain_seconds"] = brain, round(seconds, 1)
+        self.log(f"{brain} thought for {seconds:.1f} seconds", "quiet")
+
+    def save(self) -> None:
+        self.runner.save(self.run)
+
+    def commit(self) -> None:
+        """Just before something that must not happen twice (sending)."""
+        self.run["committed"] = True
+        self.save()
+
+    def save_text(self, name: str, text: str, show: bool = True) -> None:
+        with self.runner.lock:
+            self.saved[name] = text
+            if show:
+                self.run.setdefault("order", [])
+                if name not in self.run["order"]:
+                    self.run["order"].append(name)
+        self.save()
+        if show:
+            self.log(f"Saved: {name}", "good")
+
+    def approve(self, what: str, window: str) -> bool:
+        """Ask before sending, deleting, paying and the like. An answer given while parked counts once."""
+        given = self.run.get("granted", {})
+        if what in given:
+            yes = given.pop(what)
+            self.save()
+            return yes
+        answer = self.need_person("approve", what, window=window)
+        return answer == "yes"
+
+    def need_person(self, kind: str, message: str, solved: Callable[[], bool] | None = None, wants_text: bool = False, window: str = "",
+                    copy: str = "") -> str:
+        """Call the person and wait. Goes on by itself when `solved()` turns true, or when they answer in the app."""
+        r = self.runner
+        with r.lock:
+            self.run["status"] = "needs_you"
+            self.run["ask"] = {"kind": kind, "message": message, "wants_text": wants_text, "window": window, "copy": copy, "since": time.time()}
+            r.answer = None
+        self.log(message, "ask")
+        self.save()
+        r.notify("Nyenz Agent needs you", message)
+        try:
+            answer = self._wait_for_person(solved)
+        except Parked:
+            raise  # the question stays open in the app
+        except BaseException:
+            self._answered()
+            raise
+        self._answered()
+        return answer
+
+    def _answered(self) -> None:
+        with self.runner.lock:
+            self.run["ask"], self.run["status"] = None, "running"
+        self.save()
+
+    def _wait_for_person(self, solved: Callable[[], bool] | None) -> str:
+        r, checked = self.runner, time.monotonic()
+        while True:
+            if r.stop_flag.is_set():
+                raise StopRun
+            if r.answer is not None:
+                answer, r.answer = r.answer, None
+                self.log("You answered. Going on", "good")
+                return answer
+            if solved and time.monotonic() - checked > 1.5 * r.speed:
+                checked = time.monotonic()
+                if not r.is_locked() and solved():
+                    self.log("Solved. Going on by myself", "good")
+                    return ""
+            if time.time() - self.run["ask"]["since"] > self.settings["park_minutes"] * 60 * r.speed and r.others_waiting(self.run["id"]):
+                raise Parked
+            time.sleep(0.1)
+
+
+class Runner:
+    def __init__(self, desk, brains: Brains, settings: Settings, notify: Callable[[str, str], None] = lambda _a, _b: None, watch_input: bool = True,
+                 speed: float = 1.0) -> None:
+        self.desk, self.brains, self.settings, self.notify = desk, brains, settings, notify
+        self.speed = speed  # below 1 only in tests
+        self.runs = Folder("runs")
+        self.lock = threading.RLock()
+        self.items: dict[str, dict] = {}
+        self.stop_flag = threading.Event()
+        self.wake = threading.Event()
+        self.closing = False
+        self.paused = False
+        self.answer: str | None = None
+        self.current = ""
+        self.revision = 0
+        self.watch_input = watch_input
+        self.monitor: UserInputMonitor | None = None
+        self.input_warning = ""
+        self._lock_seen = (0.0, False)
+        self._load()
+        self.thread = threading.Thread(target=self._work, name="runner", daemon=True)
+
+    # ------------------------------------------------------------ starting up
+    def _load(self) -> None:
+        self.runs.empty_old()
+        for run in self.runs.all():
+            self.items[run["id"]] = run
+            if run.get("status") in {"running", "needs_you"}:
+                if run.get("committed"):
+                    run["status"] = "parked"
+                    run["ask"] = {"kind": "cut_off", "message": "The laptop went off just after I pressed Send. Did it arrive? Continue goes to the next step. "
+                                  "Do it again sends once more.", "wants_text": False, "window": "", "copy": "", "since": time.time()}
+                else:
+                    run["status"], run["ask"] = "queued", None
+                    run.setdefault("log", []).append({"t": time.time(), "text": "The app was closed or the laptop went off. Going on from the same step.", "tone": "warn",
+                                                      "step": run.get("at", 0)})
+                self.runs.save(run)
+
+    def start(self) -> None:
+        self.thread.start()
+
+    def bump(self) -> None:
+        self.revision += 1
+
+    def save(self, run: dict) -> None:
+        with self.lock:
+            self.runs.save(copy.deepcopy(run))
+        self.bump()
+
+    # ------------------------------------------------------------ what the app calls
+    def add(self, name: str, steps: list[dict], source: str = "", plan: dict | None = None) -> str:
+        run = {"name": name[:80] or "Task", "steps": steps_mod.clean(steps), "at": 0, "status": "queued", "log": [], "saved": {}, "order": [], "source": source,
+               "plan": plan, "ask": None, "now": "", "error": ""}
+        self.runs.save(run)
+        with self.lock:
+            self.items[run["id"]] = run
+        self.bump()
+        self.wake.set()
+        return run["id"]
+
+    def _get(self, run_id: str) -> dict:
+        run = self.items.get(run_id)
+        if run is None:
+            raise ValueError("That task is no longer in the list.")
+        return run
+
+    def reply(self, run_id: str, answer: str) -> None:
+        """Continue / yes / no / typed text / again (repeat the step) / skip."""
+        with self.lock:
+            run = self._get(run_id)
+            ask = run.get("ask")
+            if not ask:
+                return
+            if self.current == run_id and run["status"] == "needs_you":
+                if answer == "skip":
+                    raise ValueError("Stop the task instead, or do the step yourself and press Continue.")
+                self.answer = answer
+                return
+            if run["status"] != "parked":
+                return
+            if ask["kind"] == "approve":
+                run.setdefault("granted", {})[ask["message"]] = answer == "yes"
+            elif ask["kind"] == "question" and answer:
+                run.setdefault("ai_history", []).append(f"- the user answered: {answer[:500]}")
+            elif ask["kind"] in {"cut_off", "me"} and answer != "again":
+                run["at"] += 1
+            run["committed"] = False
+            run["ask"], run["status"], run["first"] = None, "queued", True
+            self.save(run)
+        self.wake.set()
+
+    def set_paused(self, paused: bool) -> None:
+        self.paused = paused
+        self.bump()
+        self.wake.set()
+
+    def stop(self, run_id: str) -> None:
+        with self.lock:
+            run = self._get(run_id)
+            if self.current == run_id:
+                self.stop_flag.set()
+            elif run["status"] in OPEN:
+                run["status"], run["ask"], run["now"] = "stopped", None, ""
+                self.save(run)
+
+    def again(self, run_id: str, from_start: bool) -> None:
+        """Try a stopped or failed task again, from the step it was at or from the beginning."""
+        with self.lock:
+            run = self._get(run_id)
+            if run["status"] in OPEN:
+                raise ValueError("This task is still running.")
+            if from_start or run["at"] >= len(run["steps"]):
+                run["at"], run["saved"], run["order"], run["sent"], run["ai_history"] = 0, {}, [], {}, []
+            run.update(status="queued", error="", ask=None, committed=False, now="")
+            self.save(run)
+        self.wake.set()
+
+    def delete(self, run_id: str) -> None:
+        with self.lock:
+            run = self._get(run_id)
+            if run["status"] in OPEN:
+                raise ValueError("Stop the task before you delete it.")
+            self.runs.delete(run_id)
+            del self.items[run_id]
+        self.bump()
+
+    def restore(self, run_id: str) -> None:
+        self.runs.restore(run_id)
+        run = self.runs.get(run_id)
+        if run:
+            self.items[run_id] = run
+        self.bump()
+
+    def busy(self) -> bool:
+        with self.lock:
+            return any(r["status"] in {"queued", "running", "needs_you"} for r in self.items.values())
+
+    def others_waiting(self, run_id: str) -> bool:
+        with self.lock:
+            return any(r["status"] == "queued" for key, r in self.items.items() if key != run_id)
+
+    # ------------------------------------------------------------ the person and the computer
+    def is_locked(self) -> bool:
+        when, value = self._lock_seen
+        if time.monotonic() - when > 1:
+            value = self.desk.locked()
+            self._lock_seen = (time.monotonic(), value)
+        return value
+
+    def person_idle(self) -> float:
+        return self.monitor.idle_for() if self.monitor else float("inf")
+
+    def _watch(self) -> None:
+        if not self.watch_input:
+            return
+        self.monitor = UserInputMonitor(KillSwitch(), on_kill=self.stop_flag.set).start()
+        self.input_warning = ""
+        if self.monitor.error:
+            log.error("Input watching failed: %s", self.monitor.error)
+            self.input_warning = "Esc twice can't be watched right now. Use the Stop button in this window."
+
+    def _unwatch(self) -> None:
+        if self.monitor:
+            self.monitor.stop()
+            self.monitor = None
+
+    # ------------------------------------------------------------ the work
+    def _next(self) -> dict | None:
+        with self.lock:
+            queued = [r for r in self.items.values() if r["status"] == "queued"]
+            return min(queued, key=lambda r: (not r.get("first"), r["created"])) if queued else None
+
+    def _work(self) -> None:
+        while not self.closing:
+            run = None if self.paused else self._next()
+            if run is None:
+                self.wake.wait(1.0)
+                self.wake.clear()
+                continue
+            try:
+                self._one(run)
+            except Exception:
+                log.exception("A task ended unexpectedly")
+                run["status"], run["error"], run["ask"] = "failed", "Something unexpected went wrong. The details are in the log (Settings, Open log).", None
+                self.save(run)
+            finally:
+                self.current = ""
+                self._unwatch()
+                try:
+                    self.desk.keep_awake(False)
+                except Exception:
+                    log.exception("keep_awake")
+
+    def _one(self, run: dict) -> None:
+        self.stop_flag.clear()
+        self.current = run["id"]
+        run.update(status="running", error="", now="Working", first=False)
+        self.save(run)
+        if self.settings["keep_awake"]:
+            self.desk.keep_awake(True)
+        self._watch()
+        ctx = Ctx(self, run)
+        try:
+            while run["at"] < len(run["steps"]):
+                step = run["steps"][run["at"]]
+                ctx.log(steps_mod.describe(step), "step")
+                ctx.status("Working")
+                ctx.check()
+                steps_mod.do(ctx, step)
+                run["at"] += 1
+                run["committed"] = False
+                self.save(run)
+            run["status"], run["now"] = "done", ""
+            ctx.log("Finished", "good")
+            self.notify("Finished", run["name"])
+        except StopRun:
+            run["status"], run["now"], run["ask"] = "stopped", "", None
+            ctx.log("Stopped", "warn")
+        except Parked:
+            run["status"], run["now"] = "parked", ""
+            ctx.log("Still waiting for you. I do the next task meanwhile", "warn")
+        except (steps_mod.StepFailed, BrainError, DesktopError) as exc:
+            run["status"], run["error"], run["now"], run["ask"] = "failed", str(exc), "", None
+            ctx.log(str(exc), "bad")
+            self.notify("A task stopped", str(exc))
+        run["ended"] = time.time()
+        self.save(run)
+
+    def close(self) -> None:
+        """The app is closing. A running task keeps its place and goes on next time."""
+        self.closing = True
+        run = self.items.get(self.current)
+        if run:
+            self.save(run)
+            keep = copy.deepcopy(run)
+            self.stop_flag.set()
+            self.wake.set()
+            self.thread.join(4)
+            self.runs.save(keep)

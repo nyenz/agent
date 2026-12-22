@@ -1,0 +1,171 @@
+"""On a real Windows desktop: real Edge, real Notepad, real mouse, keyboard, clipboard and window reading.
+
+Runs only when NYENZ_AGENT_REAL=1, because it moves the mouse.
+"""
+
+import os
+import sys
+import threading
+import time
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+from conftest import wait_for
+
+pytestmark = pytest.mark.skipif(sys.platform != "win32" or not os.environ.get("NYENZ_AGENT_REAL"), reason="needs a real Windows desktop")
+SHOTS = os.environ.get("SHOTS")
+
+
+@pytest.fixture(scope="module")
+def site():
+    class Quiet(SimpleHTTPRequestHandler):
+        def log_message(self, *_a):
+            pass
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(Path(__file__).parent / "pages")))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_port}"
+    httpd.shutdown()
+
+
+@pytest.fixture(scope="module")
+def desk():
+    from nyenz_agent.desktop import real_desktop
+
+    return real_desktop()
+
+
+@pytest.fixture
+def runner(desk, home):
+    from nyenz_agent.brains import Brains
+    from nyenz_agent.local_ai import LocalAI
+    from nyenz_agent.runner import Runner
+    from nyenz_agent.store import Settings
+
+    settings = Settings()
+    settings.set("browser", "edge")
+    settings.set("allow_processor", True)
+    engine = LocalAI(settings)
+    r = Runner(desk, Brains(settings, engine), settings, watch_input=True)
+    r.start()
+    yield r
+    r.closing = True
+    r.stop_flag.set()
+    r.thread.join(10)
+    engine.stop()
+
+
+def picture(name):
+    if SHOTS:
+        import mss
+        import mss.tools
+
+        Path(SHOTS).mkdir(parents=True, exist_ok=True)
+        with mss.mss() as g:
+            shot = g.grab(g.monitors[1])
+            mss.tools.to_png(shot.rgb, shot.size, output=str(Path(SHOTS) / f"{name}.png"))
+
+
+def finish(r, run_id, status="done", seconds=240):
+    try:
+        wait_for(lambda: r.items[run_id]["status"] in {"done", "failed", "stopped", "needs_you"}, seconds)
+    finally:
+        picture(f"{r.items[run_id]['name']}-end")
+    run = r.items[run_id]
+    assert run["status"] == status, [x["text"] for x in run["log"]]
+    return run
+
+
+def test_the_computer_answers(desk):
+    assert desk.locked() is False
+    old = desk.get_clipboard()
+    desk.set_clipboard("line one\nline two \u00e9 \U0001f33f")
+    assert desk.get_clipboard().replace("\r\n", "\n") == "line one\nline two \u00e9 \U0001f33f"
+    desk.set_clipboard(old or "")
+    assert desk._find_app("notepad"), "the Start menu can be read"
+
+
+@pytest.mark.parametrize("_again", range(4))
+def test_question_goes_to_two_chats_and_answers_travel(runner, desk, site, _again):
+    from nyenz_agent import steps
+
+    desk.set_clipboard("the person's own text")
+    chats = [{"name": n, "url": f"{site}/chat.html?name={n}", "browser": "edge"} for n in ("One", "Two")]
+    run = finish(runner, runner.add("pass", steps.chat_steps({"mode": "pass", "question": "Azolla is a small\nwater fern", "note": "Improve this:", "chats": chats})))
+    assert run["saved"]["One"] == "One answer 1: I read 28 letters. The first word was Azolla. This answer arrives slowly, word by word."
+    sent = "Improve this:\n\n" + run["saved"]["One"]
+    assert run["saved"]["Two"].startswith("Two answer 1: I read ") and "first word was Improve" in run["saved"]["Two"]
+    assert abs(int(run["saved"]["Two"].split("read ")[1].split()[0]) - len(sent)) <= 2
+    assert desk.get_clipboard() == "the person's own text"
+
+
+def test_human_check_waits_and_goes_on_by_itself(runner, desk, site):
+    from nyenz_agent import steps
+    from nyenz_agent.desktop.win import P_NAME, T_CHECK, _uia
+
+    run_id = runner.add("check", steps.chat_steps({"mode": "same", "question": "hello there", "chats": [
+        {"name": "Guard", "url": f"{site}/chat.html?name=Guard&check=1", "browser": "edge"}]}))
+    wait_for(lambda: runner.items[run_id]["status"] == "needs_you", 90)
+    picture("human-check")
+    time.sleep(4)
+    assert runner.items[run_id]["ask"]["kind"] == "check", "it stays and waits, it never clicks the box itself"
+    win = next(w for w in desk.windows() if w.title.startswith("Just a moment"))
+    box = next(e for e in desk._find(win.hwnd, (T_CHECK,)))  # this test plays the person
+    _, mod = _uia()
+    box.GetCurrentPattern(10015).QueryInterface(mod.IUIAutomationTogglePattern).Toggle()
+    assert P_NAME
+    wait_for(lambda: runner.items[run_id]["status"] != "needs_you", 20)
+    run = finish(runner, run_id)
+    assert run["saved"]["Guard"].startswith("Guard answer 1: I read 11 letters")
+
+
+def test_notepad_paste_and_copy(runner, desk):
+    text = "Shopping:\nmilk, bread, eggs"
+    run = finish(runner, runner.add("notepad", [{"kind": "open", "what": "notepad", "window": "Notes", "slot": "left"},
+                                                {"kind": "paste", "window": "Notes", "text": text},
+                                                {"kind": "wait", "seconds": 1}, {"kind": "copy", "window": "Notes", "what": "all", "save": "Back"}]))
+    assert run["saved"]["Back"].strip() == text
+
+
+def test_simple_command_types_key_by_key(runner, desk):
+    finish(runner, runner.add("open", [{"kind": "do", "text": "open notepad"}]))
+    time.sleep(1)
+    finish(runner, runner.add("type", [{"kind": "do", "text": "press ctrl+end"}, {"kind": "do", "text": "type hello from the agent"}]))
+    front = desk.foreground()
+    assert "hello from the agent" in desk.page_text(front.hwnd) + "".join(b.value for b in desk.boxes(front.hwnd))
+
+
+def test_esc_twice_stops_a_task(runner):
+    import ctypes
+
+    run_id = runner.add("stop", [{"kind": "wait", "seconds": 600}])
+    wait_for(lambda: runner.current == run_id and runner.monitor, 20)
+    assert runner.input_warning == ""
+    time.sleep(1)
+    for _ in range(2):  # an untagged Esc: as if from the person
+        ctypes.windll.user32.keybd_event(0x1B, 0, 0, 0)
+        ctypes.windll.user32.keybd_event(0x1B, 0, 2, 0)
+        time.sleep(0.15)
+    finish(runner, run_id, "stopped", 20)
+
+
+@pytest.mark.skipif(not os.environ.get("CI_MODELS"), reason="the model is not here")
+def test_the_real_small_model_uses_a_real_page(runner, desk, site):
+    """The smallest model, on the processor, in real Edge."""
+    finish(runner, runner.add("shop", [{"kind": "open", "what": f"{site}/shop.html", "browser": "edge", "window": "Shop"}]))
+    run_id = runner.add("ai", [{"kind": "do", "text": "Go to the settings of this shop"}])
+    wait_for(lambda: any(w.title.startswith("Settings open") for w in desk.windows()) or runner.items[run_id]["status"] in {"failed", "needs_you", "done"}, 240)
+    picture("ai-settings")
+    print([x["text"] for x in runner.items[run_id]["log"]])
+    assert any(w.title.startswith("Settings open") for w in desk.windows())
+
+
+@pytest.mark.skipif(not os.environ.get("CI_MODELS"), reason="the model is not here")
+def test_speed_test_with_the_real_model(runner):
+    from nyenz_agent import speedtest
+
+    result = speedtest.run(runner.brains.local)
+    print(result)
+    assert result["error"] == "" and result["right"] >= 3

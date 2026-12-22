@@ -1,0 +1,43 @@
+# Handoff: Nyenz Agent
+
+For a new chat that continues this work. The code is the truth; correct this file when it differs.
+
+**Owner:** Nyenz (Nyende David). A beginner who wants simple English, short answers, finished work. Claude commits, pushes, waits for the checks and merges. No update may ever break the app or lose data.
+
+## Why it was rebuilt (December 2026)
+
+The old app (FanOut, 0.2.x) controlled its own browser from the inside. Chat sites kept asking "Verify you are human" and he could not get past it, so it was unusable. Version 1.0 works like Freefall and OpenAI's Skydive: the real screen, mouse, keyboard and his own browser.
+
+## Parts
+
+| File | Job |
+|---|---|
+| `nyenz_agent/freefall/` | Freefall's code: command language, safety gate, Windows input, Esc twice. Don't edit; see its README |
+| `desktop/win.py` | Windows, UI Automation reading, pictures, clipboard, lock, keep awake |
+| `reading.py` | Human checks, taking the answer out of a page, knowing when it is finished |
+| `steps.py` | The fixed steps and the Chats page plan |
+| `agent.py` | The AI step. Small models get a grammar: they can only name controls that exist |
+| `runner.py` | The queue, saved after every step; asking the person; parking; power cuts |
+| `brains.py`, `local_ai.py` | Online brains; model download and the llama.cpp engine |
+| `speedtest.py` | Five jobs with known answers |
+| `api.py`, `shell.py`, `ui/` | Screen requests; window and tray icon; the pages (`kit.js` holds every shared piece) |
+| `updater.py`, `packaging/agent.iss` | Updates with a safety copy, a self-test and going back by itself |
+
+## Rules that must stay
+
+- The agent never clicks, solves or hides from a human check. It calls the person.
+- It never types in password boxes. Nothing goes online before he turned that on.
+- Failures are shown in plain words, never hidden.
+- Design: shared pieces only, no browser-default controls, no underlined words, presets instead of colour choices.
+- The installer keeps its AppId, folder and `FanOut-Setup-` name, or older versions stop finding updates.
+
+## Shipping a change
+
+1. Change, then raise `__version__` and add a section to `CHANGELOG.md`.
+2. Pull request. CI tests on Linux and on a real Windows desktop, installs the setup file, updates it, breaks an update and checks it goes back.
+3. Merge, then make the tag `vX.Y.Z` (or GitHub, Releases, Draft a new release). `release.yml` builds, tests and publishes.
+
+## Not proven yet
+
+- His own laptop: Iris Xe speed, Brave, and the real chat sites. CI has no graphics chip and no accounts.
+- The online brains with a real key.
