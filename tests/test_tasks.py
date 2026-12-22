@@ -236,7 +236,14 @@ def test_ai_that_repeats_itself_is_stopped(make):
     desk, _ = with_buttons("Next")
     r = make(desk, ["press #1"] * 20)
     run = finish(r, r.add("x", [{"kind": "do", "text": "Go to the end"}]), "failed")
-    assert "repeating" in run["error"]
+    assert "stronger brain" in run["error"] and len(desk.pages[1].clicked) <= 3
+
+
+def test_small_model_is_freed_from_a_control_that_does_nothing(make):
+    desk, page = with_buttons("Menu", "Settings")
+    r = make(desk, ["press #1", "press #1", "press #1", "press #2", 'done "ok"'])
+    finish(r, r.add("x", [{"kind": "do", "text": "Go to the settings"}]))
+    assert page.clicked == ["Menu", "Menu", "Settings"]
 
 
 def test_ai_question_gets_the_persons_answer(make):

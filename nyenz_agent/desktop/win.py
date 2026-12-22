@@ -66,6 +66,7 @@ SCOPE_DESCENDANTS = 4
 FOLDERS = {"downloads": "Downloads", "documents": "Documents", "desktop": "Desktop", "pictures": "Pictures", "videos": "Videos", "music": "Music"}
 RUNS_CODE = {".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".msi", ".msix", ".scr", ".reg", ".hta",
              ".lnk", ".url", ".jar", ".py", ".pyw", ".cpl", ".msc"}
+BROWSERS = {"brave.exe", "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "vivaldi.exe"}
 _local = threading.local()
 
 
@@ -293,7 +294,7 @@ class WindowsDesktop:
         jpeg = self._grab(left, top, width, height, fw, fh) if picture else b""
         frame = Frame(jpeg, fw, fh, time.monotonic(), display=geometry)
         elements, focused, seen = [], None, set()
-        for i in self.controls(hwnd):
+        for i in self._page_first(win, self.controls(hwnd)):
             if i["type"] == T_DOC and i["h"] > win.h * 0.4 and "chrom" not in i["name"].lower() and win.exe != "notepad.exe":
                 continue  # a whole web page is not a control
             el = {"n": len(elements) + 1, "role": ROLES[i["type"]], "title": i["name"], "help": i["help"], "id": i["id"], "value": i["value"],
@@ -310,6 +311,22 @@ class WindowsDesktop:
                 focused = el
         table: ElementTable = parse_table({"table": f"t{int(time.monotonic() * 1000)}", "frame_seq": 0, "frame": [fw, fh], "elements": elements})
         return Look(win, table, frame, focused=focused)
+
+    @staticmethod
+    def _page_first(win: Win, controls: list[dict]) -> list[dict]:
+        """In a browser the page matters: its controls come first; of the browser itself only the address bar and tabs stay."""
+        if win.exe not in BROWSERS:
+            return controls
+        docs = [i for i in controls if i["type"] == T_DOC and i["h"] > win.h * 0.4]
+        if not docs:
+            return controls
+        page = max(docs, key=lambda i: i["w"] * i["h"])
+
+        def inside(i: dict) -> bool:
+            x, y = i["x"] + i["w"] / 2, i["y"] + i["h"] / 2
+            return page["x"] <= x <= page["x"] + page["w"] and page["y"] <= y <= page["y"] + page["h"]
+
+        return [i for i in controls if inside(i)] + [i for i in controls if not inside(i) and i["type"] in (T_EDIT, T_TABITEM)]
 
     def _vx(self) -> int:
         return user32.GetSystemMetrics(76)

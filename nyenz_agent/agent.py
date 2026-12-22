@@ -348,15 +348,20 @@ def run(ctx, task: str) -> str:
         hands.let_go()
 
 
+def screen_mark(look: Look | None) -> str:
+    """A short mark of what the window shows, to notice that a step changed nothing."""
+    return "" if look is None else look.win.title + "|" + "|".join(look.table.lines())
+
+
 def _loop(ctx, hands: Hands, task: str) -> str:
     history: list[str] = ctx.run.setdefault("ai_history", [])
-    repeats: dict[str, int] = {}
+    repeats: dict[tuple[str, str], int] = {}  # (step, what the screen looked like): pressing Next on a new page is no repeat
     empty = 0
     for _turn in range(ctx.settings["ai_max_turns"]):
         ctx.check()
         front = ctx.desk.foreground()
         look_for_person(ctx, front)
-        looks: dict[bool, Look | None] = {}
+        looks: dict = {}
 
         def make(brain, front=front, looks=looks):
             """What each brain gets: the online ones always see the picture; the laptop one only when the controls say too little."""
@@ -367,6 +372,12 @@ def _loop(ctx, hands: Hands, task: str) -> str:
             picture = not brain.local or len(look.table) < 4
             if picture:
                 look = ctx.desk.look(front.hwnd, picture=True, longest=768 if brain.local else 1280)
+            if brain.local:  # a small model gets stuck on one control: after two tries it is taken off its list
+                now = screen_mark(look)
+                for n in [n for n, e in look.table.elements.items()
+                          if repeats.get((describe_command(Command("el_press", {"element": e}, f"press #{n}"))[:160], now), 0) >= 2]:
+                    del look.table.elements[n]
+                looks["mark"] = now
             looks["now"] = look
             return ask_for(brain, task, history, ctx.desk.windows(), look, ctx.saved, look.frame.data_url() if picture else "")
 
@@ -396,8 +407,9 @@ def _loop(ctx, hands: Hands, task: str) -> str:
                 history.append(f"- {cmd.raw[:80]} -> no window is in front")
                 continue
             what = describe_command(cmd)[:160]
-            repeats[what] = repeats.get(what, 0) + 1
-            if repeats[what] > 3:
+            same = (what, looks.get("mark") or screen_mark(look))
+            repeats[same] = repeats.get(same, 0) + 1
+            if repeats[same] > 3:
                 raise BrainError(f"The AI keeps repeating the same step ({what}), so I stopped it. Say the task in other words or use a stronger brain.")
             blank = look or Look(Win(0, "", ""), None)
             verdict = hands.judge(cmd, look)
