@@ -226,6 +226,22 @@ def test_risky_press_asks_first(make, answer, clicked):
     assert page.clicked == clicked
 
 
+def test_own_app_in_front_is_never_clicked(make):
+    """The person typed the task and answered in our window, so our window is in front (0)."""
+    desk, page = with_buttons("Delete account")
+    desk.front = 0
+    r = make(desk, ["press #1", 'done "ok"'])
+    run_id = r.add("x", [{"kind": "do", "text": "Tidy up"}])
+    wait_for(lambda: r.items[run_id]["status"] == "needs_you")
+    desk.front = 0
+    r.reply(run_id, "yes")
+    finish(r, run_id)
+    assert page.clicked == ["Delete account"]
+    desk.front = 0
+    finish(r, r.add("y", [{"kind": "do", "text": "type good morning everyone"}]))
+    assert page.draft == "good morning everyone"
+
+
 def test_dangerous_text_is_refused(make):
     desk, page = with_buttons("Run")
     r = make(desk, ['type "Remove-Item -Recurse -Force C:/"', 'done "ok"'])

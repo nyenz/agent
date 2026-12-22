@@ -228,6 +228,27 @@ def find_window(desk, name: str) -> Win | None:
     return None
 
 
+def front_window(ctx) -> Win | None:
+    """The window to work in. When our own app is in front (the person just typed or answered there), the one behind it."""
+    win = ctx.desk.foreground()
+    if win is not None:
+        return win
+    behind = next((w for w in ctx.desk.windows() if not w.minimized), None)
+    if behind is None:
+        return None
+    ctx.hold_for_person()
+    return ctx.desk.window(behind.hwnd) if ctx.desk.focus(behind.hwnd) else None
+
+
+def to_front(ctx, win: Win) -> None:
+    """Never click or type before the right window is really in front."""
+    now = ctx.desk.foreground()
+    if now is None or now.hwnd != win.hwnd:
+        ctx.hold_for_person()
+        if not ctx.desk.focus(win.hwnd):
+            raise DesktopError(f'I could not bring "{win.title}" to the front.')
+
+
 def open_or_show(ctx, name: str) -> Win:
     win = find_window(ctx.desk, name)
     if win is not None and ctx.desk.focus(win.hwnd):
@@ -253,7 +274,7 @@ def look_for_person(ctx, win: Win | None) -> None:
 
 def quick(ctx, hands: Hands, text: str) -> str | None:
     """Commands that need no AI ('open notepad', 'scroll down', 'press ctrl+t', 'type hello'). None: not one of them."""
-    front = ctx.desk.foreground()
+    front = None if re.match(r"\s*(please\s+)?open\b", text, re.I) else front_window(ctx)
     intent = instant.match(text, platform="windows", app=front.exe if front else None)
     if intent is None:
         words = re.fullmatch(r"type\s+(\S.*)", text.strip(), re.I)
@@ -284,6 +305,7 @@ def act(ctx, hands: Hands, cmd: Command, look: Look) -> str:
     if cmd.verb == "open":
         win = open_or_show(ctx, cmd.args["text"])
         return f'"{win.title}" is open'
+    to_front(ctx, look.win)
     if cmd.verb in {"el_press", "el_type", "el_focus"}:
         el = same_control(cmd.args["element"], ctx.desk.look(look.win.hwnd, picture=False))
         if el is None:
@@ -359,7 +381,7 @@ def _loop(ctx, hands: Hands, task: str) -> str:
     empty = 0
     for _turn in range(ctx.settings["ai_max_turns"]):
         ctx.check()
-        front = ctx.desk.foreground()
+        front = front_window(ctx)
         look_for_person(ctx, front)
         looks: dict = {}
 

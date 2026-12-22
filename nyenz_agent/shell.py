@@ -48,8 +48,11 @@ def run(background: bool, listen) -> int:
             except Exception:
                 log.exception("A pop-up message could not be shown")
 
+    screen = webview.screens[0] if webview.screens else None
+    width = min(1180, screen.width - 60) if screen else 1180
+    height = min(760, screen.height - 90) if screen else 760
     api = Api(real_desktop(), settings, notify)
-    window = webview.create_window(APP_NAME, str(paths.ui_dir() / "index.html"), js_api=api, width=1180, height=760, min_size=(420, 560), hidden=background,
+    window = webview.create_window(APP_NAME, str(paths.ui_dir() / "index.html"), js_api=api, width=width, height=height, min_size=(420, 560), hidden=background,
                                    background_color=BACK[settings["theme"]], text_select=True)
     api._window = window
 
