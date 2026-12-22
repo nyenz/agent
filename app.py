@@ -1,9 +1,8 @@
-"""Nyenz Agent entry point.
+"""Nyenz Agent.
 
-    python app.py                  open the app
-    python app.py --list-profiles  print the Brave profiles found on this computer
-    python app.py --smoke-test     open the app, wait for the first screen, then exit
-    python app.py --self-test      check the built-in Chromium can start (no window), then exit
+    app.py                 open the app
+    app.py --background    start beside the clock, without a window (used when Windows starts)
+    app.py --self-test     check that every part of the installed app is there and works, then exit (0 = good)
 """
 
 from __future__ import annotations
@@ -11,116 +10,114 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import socket
 import sys
 import threading
 
-from fanout import __version__
-from fanout.brave import profiles_as_text, scan
-from fanout.config import load_config, save_config
-from fanout.errors import describe
-from fanout.logging_setup import setup_logging
+from nyenz_agent import APP_NAME, __version__, logs, paths
 
-log = logging.getLogger("fanout")
-
-
-def list_profiles() -> int:
-    """Print the profile table and the Brave program path (or that Brave is missing)."""
-    result = scan()
-    print(f"Brave program: {result.exe if result.exe else 'NOT FOUND'}")
-    print(f"Brave data folders: {', '.join(str(r) for r in result.roots) or 'none found'}")
-    print()
-    print(profiles_as_text(result.profiles) if result.profiles else "No Brave profiles found.")
-    return 0
+log = logging.getLogger("nyenz_agent")
+PORT_FILE = "open.port"
 
 
 def self_test() -> int:
-    """Start the built-in Chromium without a window, open a blank page, close it. 0 = works.
-
-    The packaged app has no console, so the outcome also goes to fanout.log.
-    """
-    import asyncio
-
-    async def check() -> str:
-        from playwright.async_api import async_playwright
-
-        async with async_playwright() as pw:
-            browser = await pw.chromium.launch(headless=True, channel="chromium")  # the full browser Nyenz Agent uses, no extra shell
-            try:
-                page = await browser.new_page()
-                await page.set_content("<p id=ok>ok</p>")
-                return await page.inner_text("#ok")
-            finally:
-                await browser.close()
-
+    """Run by the installer after an update. Anything missing here brings the old version back."""
+    if os.environ.get("NYENZ_AGENT_FAIL_SELF_TEST"):
+        return 3
     try:
-        ok = asyncio.run(check()) == "ok"
-    except Exception as exc:  # plain words on screen, the traceback only in the log
+        for name in ("index.html", "app.css", "app.js"):
+            assert (paths.ui_dir() / name).stat().st_size > 500, f"screen file {name}"
+        import mss
+        import pystray
+        import webview
+        from PIL import Image
+
+        from nyenz_agent import api, local_ai
+
+        assert mss and pystray and webview and Image and api
+        if sys.platform == "win32":
+            from nyenz_agent.desktop import real_desktop
+
+            desk = real_desktop()
+            desk.windows()
+            desk.focused()
+            desk.locked()
+            import subprocess
+
+            import clr  # noqa: F401  the window needs it
+
+            out = subprocess.run([str(paths.engine_exe()), "--version"], capture_output=True, text=True, timeout=60, creationflags=local_ai.NO_WINDOW,
+                                 cwd=paths.engine_exe().parent, errors="replace")
+            assert out.returncode == 0, "the AI engine"
+        log.info("Self-test passed (%s)", __version__)
+        return 0
+    except Exception:
         log.exception("Self-test failed")
-        print("SELF-TEST FAILED: " + describe(exc).text())
         return 1
-    log.info("Self-test passed: the built-in Chromium starts and shows a page")
-    print("SELF-TEST OK: the built-in Chromium starts and shows a page.")
-    return 0 if ok else 1
 
 
-def run_gui(smoke: bool) -> int:
-    """Open the window. In smoke mode, exit 0 once the first real screen has appeared."""
-    cfg = load_config()
+def already_open(show: bool) -> bool:
+    """Only one copy runs. A second start just shows the first one's window."""
     try:
-        import tkinter as tk
+        port, word = (paths.data_dir() / PORT_FILE).read_text().split()
+        with socket.create_connection(("127.0.0.1", int(port)), timeout=1.5) as line:
+            line.settimeout(1.5)
+            line.sendall(f"{word} {'show' if show else 'hello'}\n".encode())
+            return line.recv(16) == b"nyenz-agent"
+    except (OSError, ValueError):
+        return False
 
-        from fanout.ui import FanOutApp
-    except ImportError:
-        log.exception("Tkinter is not available")
-        print(
-            "Nyenz Agent can't open its window because Tkinter (the window toolkit) is missing. "
-            "Double-click INSTALL.bat (Windows) or install.command (Mac/Linux) to fix it."
-        )
-        return 1
+
+def listen(on_show) -> None:
+    import secrets
+
+    server = socket.create_server(("127.0.0.1", 0))
+    word = secrets.token_hex(16)
+    (paths.data_dir() / PORT_FILE).write_text(f"{server.getsockname()[1]} {word}")
+
+    def loop() -> None:
+        while True:
+            line, _ = server.accept()
+            with line:
+                try:
+                    line.settimeout(2)
+                    said = line.recv(100).decode("ascii", "replace").split()
+                    if len(said) == 2 and secrets.compare_digest(said[0], word):
+                        line.sendall(b"nyenz-agent")
+                        if said[1] == "show":
+                            on_show()
+                except OSError:
+                    continue
+
+    threading.Thread(target=loop, name="one-copy", daemon=True).start()
+
+
+def tell(text: str) -> None:
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, text, APP_NAME, 0x40)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog=APP_NAME)
+    parser.add_argument("--version", action="version", version=__version__)
+    parser.add_argument("--background", action="store_true")
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args()
+    logs.setup()
+    threading.excepthook = lambda a: log.error("Error in a helper", exc_info=(a.exc_type, a.exc_value, a.exc_traceback))
+    if args.self_test:
+        return self_test()
+    if already_open(show=not args.background):
+        return 0
     try:
-        root = tk.Tk()
-    except tk.TclError:
-        log.exception("Could not open a window")
-        print(
-            "Nyenz Agent couldn't open a window. If you're on Linux, make sure a desktop session is running "
-            "and Tkinter is installed. Details are in fanout.log (see the README for where it is)."
-        )
-        return 1
-    outcome = {"code": 1}
+        from nyenz_agent.shell import run
 
-    def on_screen(name: str, detail: str) -> None:
-        if smoke:
-            print(f"SMOKE: first screen = {name} ({detail})", flush=True)
-            outcome["code"] = 0 if name in ("scan", "brave-missing") else 1
-            root.after(300, app.close)
-
-    app = FanOutApp(root, cfg, save=save_config, on_screen=on_screen)
-    if smoke:
-        root.after(15000, app.close)
-    root.mainloop()
-    return outcome["code"] if smoke else 0
-
-
-def main(argv: list[str] | None = None) -> int:
-    """Parse arguments and dispatch."""
-    parser = argparse.ArgumentParser(prog="Nyenz Agent", description="Send different prompts to several chat sites at once.")
-    parser.add_argument("--version", action="version", version=f"Nyenz Agent {__version__}")
-    parser.add_argument("--list-profiles", action="store_true", help="print Brave profiles and exit")
-    parser.add_argument("--smoke-test", action="store_true", help="open the app, check the first screen, exit")
-    parser.add_argument("--self-test", action="store_true", help="check the built-in Chromium starts, exit")
-    args = parser.parse_args(argv)
-    setup_logging()
-    if getattr(sys, "frozen", False):
-        os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", "0")  # the packaged app carries its own Chromium
-    threading.excepthook = lambda args: log.error("Unhandled error in a helper thread", exc_info=args.exc_value)
-    try:
-        if args.list_profiles:
-            return list_profiles()
-        if args.self_test:
-            return self_test()
-        return run_gui(smoke=args.smoke_test)
-    except Exception as exc:
-        print(describe(exc).text())
+        return run(background=args.background, listen=listen)
+    except Exception:
+        log.exception("The app could not open")
+        tell("Nyenz Agent could not open. If it keeps happening, install it again: your tasks and answers are kept.")
         return 1
 
 

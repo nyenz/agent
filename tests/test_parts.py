@@ -1,0 +1,231 @@
+"""Small parts: reading pages, choosing boxes, brains, downloads, updates, settings."""
+
+import hashlib
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from nyenz_agent import agent, brains, keys, local_ai, speedtest, updater
+from nyenz_agent.desktop.base import Box, Win, pick_chat_box, slot_rect
+from nyenz_agent.freefall.commands import Command, parse_all
+from nyenz_agent.reading import AnswerWatch, extract_answer, human_check, is_stop_button, limit_message
+from nyenz_agent.store import Settings
+
+
+# ---------------------------------------------------------------- reading
+def test_human_check():
+    assert human_check("Just a moment...", "")
+    assert human_check("chat", "Verify you are human by completing the action below.")
+    assert human_check("chat", "Please confirm you\u2019re human")
+    assert human_check("chat", "", ["Widget containing a Cloudflare security challenge"])
+    assert not human_check("My chat", "How do CAPTCHAs work? They verify you are human. " + "long answer " * 300)
+    assert not human_check("ChatGPT", "What can I help with?", ["Send", "Stop generating"])
+
+
+def test_extract_answer():
+    before = "Menu\nHello\nMessage\nChats can make mistakes."
+    after = "Menu\nHello\nWhat is azolla?\nCopy\nIt is a fern.\nIt floats.\nCopy\nRetry\nMessage\nChats can make mistakes."
+    assert extract_answer(before, after, "What is azolla?") == "It is a fern.\nIt floats."
+    assert extract_answer(before, before, "What is azolla?") == ""
+    twice = after.replace("Message\nChats", "What is azolla?\nSecond answer\nMessage\nChats")
+    assert extract_answer(after, twice, "What is azolla?") == "Second answer"
+    many = "Line one\n\nline two"
+    assert extract_answer("A\nZ", "A\nLine one\nline two\nreply\nZ", many) == "reply"
+    assert extract_answer("A\nB\nZ", "A\nB\nonly the reply\nZ", "not repeated on the page") == "only the reply"
+
+
+def test_answer_is_done_only_when_quiet_and_no_stop_button():
+    w = AnswerWatch("A", "q", quiet=4)
+    assert not w.feed("A\nq", False, 0)
+    assert not w.feed("A\nq\nhalf", True, 1)
+    assert not w.feed("A\nq\nhalf", True, 9), "the Stop button still shows"
+    assert not w.feed("A\nq\nhalf and more", False, 10)
+    assert not w.feed("A\nq\nhalf and more", False, 13)
+    assert w.feed("A\nq\nhalf and more", False, 14.1) and w.answer == "half and more"
+
+
+def test_words():
+    assert is_stop_button("Stop generating") and is_stop_button("Stop") and not is_stop_button("Stopwatch app")
+    assert limit_message("You\u2019ve hit your message limit") and not limit_message("The speed limit is 50")
+
+
+def test_chat_box_choice():
+    win = Win(1, "", "brave.exe", 0, 0, 1000, 800)
+    address, search, message = Box(100, 50, 700, 30, "Address and search bar"), Box(20, 200, 200, 30, "Search chats"), Box(300, 700, 600, 50, "Message")
+    assert pick_chat_box([address, search, message], win) is message
+    assert pick_chat_box([address], win) is None
+    assert pick_chat_box([Box(300, 500, 400, 40, "Password", password=True)], win) is None
+
+
+def test_slots():
+    assert slot_rect("left", (0, 0, 1001, 700)) == (0, 0, 500, 700)
+    assert slot_rect("grid:4/4", (0, 0, 1000, 800)) == (500, 400, 500, 400)
+    assert slot_rect("grid:6/6", (0, 0, 900, 800)) == (600, 400, 300, 400)
+    assert slot_rect("as_is", (0, 0, 1, 1)) is None
+
+
+# ---------------------------------------------------------------- brains
+def look(controls):
+    return speedtest._screen(controls, "x")[0]
+
+
+def test_small_model_can_only_name_real_controls():
+    rules = agent.grammar(look(speedtest.CHAT))
+    assert 'pressable ::= "1" | "2" | "3"' in rules and 'box ::= "2"' in rules and '"click "' not in rules
+    assert "pressable" not in agent.grammar(None)
+
+
+def test_speed_test_counts_right_answers():
+    class Good:
+        local, id, name = True, "local", "x"
+        said = iter(["ready", "press #4", 'type #1 "red shoes"', "press #2", "click 890 180", "click 400 890"])
+
+        def ask(self, *_a, **_k):
+            return brains.Reply(next(self.said), 1.0)
+
+    result = speedtest.run(Good())
+    assert result["right"] == 5, result["rows"]
+    assert result["average"] == 1.0
+
+
+def server(handler):
+    httpd = HTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd, f"http://127.0.0.1:{httpd.server_port}"
+
+
+def test_brain_errors_are_plain_and_the_next_brain_is_used(home, monkeypatch):
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(429 if self.path == "/full" else 401)
+            self.end_headers()
+
+        def log_message(self, *_a):
+            pass
+
+    httpd, url = server(H)
+    monkeypatch.setitem(brains.ONLINE["gemini"], "url", url + "/full")
+    monkeypatch.setitem(brains.ONLINE["openrouter"], "url", url + "/key")
+    keys.save("gemini", "k" * 30)
+    keys.save("openrouter", "k" * 30)
+    s = Settings()
+    s.set("online_ok", True)
+
+    class Local:
+        local, id, name = True, "local", "Laptop"
+
+        def ready(self):
+            return ""
+
+        def ask(self, *_a):
+            return brains.Reply("done", 1)
+
+    b = brains.Brains(s, None)
+    b.local = Local()
+    told = []
+    reply, used = b.ask(lambda _b: ("s", "u", ""), told.append)
+    assert used.name == "Laptop" and "free limit" in told[0] and "key" in told[1]
+    assert b.online["gemini"].ready(), "a brain at its limit rests"
+    s.set("online_ok", False)
+    assert [x.id for x in b.order()] == ["local"], "nothing goes online without the person's yes"
+    httpd.shutdown()
+
+
+def test_keys_are_checked():
+    with pytest.raises(ValueError):
+        keys.save("gemini", "short")
+    keys.save("gemini", "a" * 39)
+    assert keys.load("gemini") == "a" * 39
+    keys.save("gemini", "")
+    assert keys.load("gemini") == ""
+
+
+def test_graphics_list():
+    text = "Available devices:\n  Vulkan0: Intel(R) Iris(R) Xe Graphics (8053 MiB, 7300 MiB free)\n"
+    assert local_ai.parse_devices(text) == [{"id": "Vulkan0", "name": "Intel(R) Iris(R) Xe Graphics"}]
+    assert local_ai.parse_devices("Available devices:\n") == []
+
+
+def test_download_goes_on_after_a_cut_and_checks_the_file(tmp_path):
+    data = bytes(range(256)) * 4000
+    calls = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            start = int((self.headers.get("Range") or "bytes=0-")[6:-1])
+            calls.append(start)
+            self.send_response(206 if start else 200)
+            self.send_header("Content-Length", str(len(data) - start))
+            self.end_headers()
+            self.wfile.write(data[start:start + (600_000 if len(calls) == 1 else len(data))])  # the first try is cut off
+
+        def log_message(self, *_a):
+            pass
+
+    httpd, url = server(H)
+    target = tmp_path / "m.gguf"
+    local_ai.fetch(url, target, len(data), hashlib.sha256(data).hexdigest(), lambda _n: None, lambda: False)
+    assert target.read_bytes() == data and calls[0] == 0 and calls[1] > 0
+    with pytest.raises(brains.BrainError, match="damaged"):
+        local_ai.fetch(url, tmp_path / "bad", len(data), "0" * 64, lambda _n: None, lambda: False)
+    assert not (tmp_path / "bad").exists()
+    httpd.shutdown()
+
+
+# ---------------------------------------------------------------- updates
+def release_server(tag, setup=b"new installer", sha=None):
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            name = f"FanOut-Setup-{tag[1:]}.exe"
+            base = f"http://127.0.0.1:{self.server.server_port}/"
+            body = {"/api": json.dumps({"tag_name": tag, "body": "notes", "assets": [
+                {"name": n, "browser_download_url": base + n} for n in (name, name + ".sha256")]}).encode(),
+                    "/" + name: setup, f"/{name}.sha256": (sha or hashlib.sha256(setup).hexdigest()).encode()}[self.path]
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_a):
+            pass
+
+    return server(H)
+
+
+def test_update_is_found_and_checked():
+    httpd, url = release_server("v9.1.0")
+    release = updater.check("1.0.0", url + "/api")
+    assert release.version == "9.1.0"
+    assert updater.download(release).read_bytes() == b"new installer"
+    assert updater.check("9.1.0", url + "/api") is None
+    httpd.shutdown()
+    assert updater.check("1.0.0", url + "/api") is None, "offline is silent"
+
+
+def test_damaged_update_is_refused():
+    httpd, url = release_server("v9.1.0", sha="0" * 64)
+    with pytest.raises(updater.UpdateError, match="Nothing was changed"):
+        updater.download(updater.check("1.0.0", url + "/api"))
+    httpd.shutdown()
+
+
+# ---------------------------------------------------------------- settings
+def test_settings_survive_bad_values_and_newer_versions(home):
+    home.mkdir(parents=True)
+    (home / "settings.json").write_text(json.dumps({"theme": "pink", "park_minutes": 30, "from_the_future": 1}))
+    s = Settings()
+    assert s["theme"] == "cream" and s["park_minutes"] == 30
+    s.set("calm", True)
+    assert json.loads((home / "settings.json").read_text())["from_the_future"] == 1
+    with pytest.raises(ValueError):
+        s.set("theme", "pink")
+    (home / "settings.json").write_text("{broken")
+    assert Settings()["theme"] == "cream" and list(home.glob("settings.damaged-*"))
+
+
+def test_grid_answers_become_screen_points():
+    cmd = parse_all("click 500 500", width=800, height=600, space="norm1000")[0]
+    assert isinstance(cmd, Command) and (cmd.args["x"], cmd.args["y"]) == (400, 300)

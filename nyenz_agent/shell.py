@@ -1,0 +1,98 @@
+"""The window and the small icon beside the clock. Closing the window leaves the agent working."""
+
+from __future__ import annotations
+
+import logging
+import os
+import sys
+import threading
+
+from . import APP_NAME, paths
+from .api import Api
+from .desktop import autostart, real_desktop
+from .store import Settings
+
+log = logging.getLogger(__name__)
+BACK = {"cream": "#F2F2EC", "graphite": "#17181B", "forest": "#EEF1EA"}
+
+
+def _dark_title(window, theme: str) -> None:
+    """The bar with the close button takes the app's own colour (Windows 11)."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    colour = {"cream": 0x0050220B, "graphite": 0x00131110, "forest": 0x00263A1F}.get(theme, 0)
+    try:
+        hwnd = window.native.Handle.ToInt64()
+        for attribute, value in ((20, 1), (35, colour), (36, 0x00F4F7F8)):
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(hwnd), attribute, ctypes.byref(ctypes.c_int(value)), 4)
+    except Exception:
+        log.info("The title bar keeps its normal colour")
+
+
+def run(background: bool, listen) -> int:
+    import pystray
+    import webview
+    from PIL import Image
+
+    settings = Settings()
+    icon_image = Image.open(paths.ui_dir() / "icon.png")
+    state = {"quitting": False, "hidden": background, "told": False}
+    tray: pystray.Icon | None = None
+
+    def notify(title: str, text: str) -> None:
+        if tray is not None:
+            try:
+                tray.notify(text[:240], title[:60])
+            except Exception:
+                log.exception("A pop-up message could not be shown")
+
+    api = Api(real_desktop(), settings, notify)
+    window = webview.create_window(APP_NAME, str(paths.ui_dir() / "index.html"), js_api=api, width=1180, height=760, min_size=(420, 560), hidden=background,
+                                   background_color=BACK[settings["theme"]], text_select=True)
+    api._window = window
+
+    def show(*_args) -> None:
+        state["hidden"] = False
+        window.show()
+        window.restore()
+
+    def quit_all(*_args) -> None:
+        state["quitting"] = True
+        api._close()
+        if tray is not None:
+            tray.stop()
+        window.destroy()
+
+    def closing() -> bool:
+        if state["quitting"]:
+            return True
+        state["hidden"] = True
+        threading.Thread(target=window.hide, daemon=True).start()
+        if not state["told"]:
+            state["told"] = True
+            notify("Still here", "Nyenz Agent keeps working beside the clock. Right-click its icon to close it fully.")
+        return False
+
+    window.events.closing += closing
+    window.events.shown += lambda: _dark_title(window, settings["theme"])
+    api._quit, api._hidden = quit_all, lambda: state["hidden"]
+    tray = pystray.Icon("nyenz-agent", icon_image, APP_NAME, pystray.Menu(
+        pystray.MenuItem("Open", show, default=True),
+        pystray.MenuItem("Pause", lambda: api._runner.set_paused(not api._runner.paused), checked=lambda _i: api._runner.paused),
+        pystray.MenuItem("Close fully", quit_all)))
+    tray.run_detached()
+    listen(show)
+    autostart.set_enabled(settings["start_with_windows"])
+
+    def after_start() -> None:
+        threading.Thread(target=api._update_loop, name="updates", daemon=True).start()
+        threading.Thread(target=api._engine.graphics, name="graphics", daemon=True).start()
+        if os.environ.get("NYENZ_AGENT_CI"):
+            from .ci_probe import probe
+
+            probe(window, quit_all)
+
+    webview.start(after_start, gui="edgechromium" if sys.platform == "win32" else None, private_mode=True, debug=False)
+    return 0

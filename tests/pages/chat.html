@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><title>Test chat</title>
+<style>body{font:16px sans-serif;margin:0;display:flex;flex-direction:column;height:100vh}#log{flex:1;overflow:auto;padding:20px}#bar{display:flex;gap:8px;padding:12px;background:#eee}
+#box{flex:1;min-height:44px;background:#fff;padding:10px;border:1px solid #999}button{padding:0 20px}#check{padding:60px}</style>
+<div id="check" hidden><h1>Verify you are human</h1><p>Complete the action below.</p><label><input type="checkbox" id="human"> Verify you are human</label></div>
+<div id="page" style="display:contents"><nav>New chat</nav><div id="log"><p>How can I help you today?</p></div>
+<div id="bar"><div id="box" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message the test chat"></div><button id="send">Send</button></div><small>Test chat can make mistakes.</small></div>
+<script>
+const q = new URLSearchParams(location.search), $ = (i) => document.getElementById(i), who = q.get("name") || "Chat";
+document.title = who + " test chat";
+if (q.get("check")) { $("check").hidden = false; $("page").style.display = "none"; document.title = "Just a moment...";
+  $("human").onclick = () => { $("check").remove(); $("page").style.display = "contents"; document.title = who + " test chat"; }; }
+let n = 0;
+function send() {
+  const text = $("box").innerText.trim(); if (!text) return; $("box").innerText = ""; n++;
+  const me = document.createElement("p"); me.style.whiteSpace = "pre-wrap"; me.textContent = text; $("log").append(me);
+  const a = document.createElement("p"); $("log").append(a); $("send").textContent = "Stop generating";
+  const words = `${who} answer ${n}: I read ${text.length} letters. The first word was ${text.split(/\s+/)[0]}. This answer arrives slowly, word by word.`.split(" ");
+  const t = setInterval(() => { if (!words.length) { clearInterval(t); $("send").textContent = "Send"; return; } a.textContent += (a.textContent ? " " : "") + words.shift(); }, 130);
+}
+$("send").onclick = send; $("box").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
+$("box").onpaste = (e) => { e.preventDefault(); document.execCommand("insertText", false, e.clipboardData.getData("text/plain")); };
+</script>

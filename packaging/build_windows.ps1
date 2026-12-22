@@ -1,26 +1,16 @@
-# Build dist\FanOut (PyInstaller, with Chromium inside) and dist\FanOut-Setup-<version>.exe (+ .sha256).
-# Run from the repo root on Windows:  pwsh packaging/build_windows.ps1
+# Builds dist\FanOut-Setup-<version>.exe and its .sha256.  Run from the repo root:  pwsh packaging/build_windows.ps1
 $ErrorActionPreference = "Stop"
-$version = (Select-String -Path fanout\__init__.py -Pattern '__version__ = "([^"]+)"').Matches[0].Groups[1].Value
-Write-Host "Building FanOut $version"
-
-$env:PLAYWRIGHT_BROWSERS_PATH = "0"   # Chromium goes inside the playwright package, so the build carries it
-python -m playwright install --no-shell chromium   # FanOut only uses the full browser
-if ($LASTEXITCODE -ne 0) { throw "playwright install failed" }
-python -m PyInstaller --noconfirm packaging/windows.spec
-if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
-
+$version = (Select-String -Path nyenz_agent\__init__.py -Pattern '__version__ = "([^"]+)"').Matches[0].Groups[1].Value
+if ($env:FORCE_VERSION) { $version = $env:FORCE_VERSION }
+Write-Host "Building Nyenz Agent $version"
+if (-not (Test-Path dist-engine\llama-server.exe)) { python packaging/get_engine.py; if ($LASTEXITCODE) { throw "engine" } }
+python -c "import comtypes.client; comtypes.client.GetModule('UIAutomationCore.dll')"
+if (-not (Test-Path dist\NyenzAgent\NyenzAgent.exe)) { python -m PyInstaller --noconfirm packaging/windows.spec; if ($LASTEXITCODE) { throw "PyInstaller" } }
 $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-if (-not (Test-Path $iscc)) {
-    choco install innosetup -y --no-progress | Out-Null
-}
-if (-not (Test-Path $iscc)) { throw "Inno Setup is not available" }
-& $iscc "/DAppVersion=$version" packaging\fanout.iss
-if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
-
+if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+& $iscc /Q "/DAppVersion=$version" packaging\agent.iss
+if ($LASTEXITCODE) { throw "Inno Setup" }
 $setup = "dist\FanOut-Setup-$version.exe"
-$hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
-"$hash  FanOut-Setup-$version.exe" | Set-Content -NoNewline -Encoding ascii "$setup.sha256"
-$mb = [math]::Round((Get-Item $setup).Length / 1MB, 1)
-$folder = [math]::Round(((Get-ChildItem dist\FanOut -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB, 1)
-Write-Host "SIZE: installer $mb MB, installed program $folder MB"
+"$((Get-FileHash $setup -Algorithm SHA256).Hash.ToLower())  FanOut-Setup-$version.exe" | Set-Content -NoNewline -Encoding ascii "$setup.sha256"
+$mb = [math]::Round((Get-Item $setup).Length / 1MB); $folder = [math]::Round((Get-ChildItem dist\NyenzAgent -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
+Write-Host "SIZE: installer $mb MB, installed $folder MB"

@@ -1,0 +1,52 @@
+# Installs the real setup file on this Windows machine and uses it the way a person would. Stops at the first problem.
+$ErrorActionPreference = "Stop"
+function Check($ok, $what) { if (-not $ok) { throw "FAILED: $what" }; Write-Host "OK: $what" }
+function Setup($file) { (Start-Process $file -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru).ExitCode }
+$setup = (Get-ChildItem dist\FanOut-Setup-*.exe | Select-Object -First 1).FullName
+$dir = "$env:LOCALAPPDATA\Programs\FanOut"; $app = "$dir\NyenzAgent.exe"
+$env:NYENZ_AGENT_HOME = "$env:RUNNER_TEMP\agent-data"
+
+# the old version (0.2.x, called FanOut) is replaced and its data is left alone
+New-Item -ItemType Directory -Force $dir, "$env:APPDATA\FanOut\results" | Out-Null
+"old" | Set-Content "$dir\FanOut.exe"; "my answer" | Set-Content "$env:APPDATA\FanOut\results\a.md"
+Check ((Setup $setup) -eq 0) "installs without questions over the old version"
+Check (Test-Path $app) "the program is there"
+Check (-not (Test-Path "$dir\FanOut.exe")) "the old program is gone"
+Check ((Get-Content "$env:APPDATA\FanOut\results\a.md") -eq "my answer") "old answers are untouched"
+Check (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Nyenz Agent.lnk") "Start menu shortcut"
+Check (Test-Path (Join-Path ([Environment]::GetFolderPath("Desktop")) "Nyenz Agent.lnk")) "Desktop shortcut"
+Check ((Start-Process $app "--self-test" -Wait -PassThru).ExitCode -eq 0) "the installed app passes its own test"
+
+# the real window, every page
+$env:NYENZ_AGENT_CI = "$env:RUNNER_TEMP\probe.json"; $env:NYENZ_AGENT_CI_SHOTS = "$PWD\shots"
+$p = Start-Process $app -PassThru
+Check ($p.WaitForExit(150000)) "the window opens, shows its pages and closes fully"
+$seen = Get-Content $env:NYENZ_AGENT_CI -Raw; Write-Host $seen
+$seen = $seen | ConvertFrom-Json
+Check ($seen.ready -and $seen.pages.Count -eq 6 -and -not $seen.error) "all six pages drew in the real window"
+Remove-Item Env:NYENZ_AGENT_CI, Env:NYENZ_AGENT_CI_SHOTS
+Check (-not (Get-Process llama-server -ErrorAction SilentlyContinue)) "no engine is left running"
+
+# an update while the app is open keeps everything
+"keep me" | Set-Content "$env:NYENZ_AGENT_HOME\marker.txt"
+Start-Process $app "--background"; Start-Sleep 6
+Check (Get-Process NyenzAgent -ErrorAction SilentlyContinue) "it runs in the background without a window"
+Check ((Setup $setup) -eq 0) "updates over the open app"
+Check ((Start-Process $app "--self-test" -Wait -PassThru).ExitCode -eq 0) "works after the update"
+Check ((Get-Content "$env:NYENZ_AGENT_HOME\marker.txt") -eq "keep me") "data kept through the update"
+
+# a broken update goes back to the version that works
+"the version that works" | Set-Content "$dir\which.txt"
+Remove-Item "$dir\which.txt.new" -ErrorAction SilentlyContinue
+$env:NYENZ_AGENT_FAIL_SELF_TEST = "1"
+Setup $setup | Out-Null
+Remove-Item Env:NYENZ_AGENT_FAIL_SELF_TEST
+Check (Test-Path "$dir\update-went-back.txt") "a new version that fails its test is taken back"
+Check ((Start-Process $app "--self-test" -Wait -PassThru).ExitCode -eq 0) "the old version works again"
+Check ((Get-Content "$env:NYENZ_AGENT_HOME\marker.txt") -eq "keep me") "data kept through the failed update"
+
+Start-Process "$dir\unins000.exe" "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+for ($i = 0; $i -lt 60 -and (Test-Path $app); $i++) { Start-Sleep 1 }
+Check (-not (Test-Path $app)) "uninstall removes the program"
+Check (Test-Path "$env:NYENZ_AGENT_HOME\marker.txt") "uninstall keeps your data"
+Write-Host "ALL INSTALLER CHECKS PASSED"
