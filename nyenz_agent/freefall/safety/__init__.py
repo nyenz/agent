@@ -1,1 +1,1 @@
-"""Part of Freefall (MIT, see freefall/LICENSE), copied into Nyenz Agent."""
+"""Part of Freefall (MIT, see freefall/LICENSE), copied into Nyenz Automation Agent."""

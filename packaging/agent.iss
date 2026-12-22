@@ -1,4 +1,4 @@
-; Nyenz Agent installer (Inno Setup 6).   iscc /DAppVersion=1.0.0 packaging\agent.iss
+; Nyenz Automation Agent installer (Inno Setup 6).   iscc /DAppVersion=1.0.0 packaging\agent.iss
 ;
 ; - For this Windows user only: no admin password.
 ; - Same AppId and folder as the older version (called FanOut inside), so it replaces it. Personal data is in %APPDATA% and is never touched.
@@ -10,9 +10,9 @@
 
 [Setup]
 AppId={{D2FA2C88-CEE7-4B59-8246-7428311F35C0}
-AppName=Nyenz Agent
+AppName=Nyenz Automation Agent
 AppVersion={#AppVersion}
-AppVerName=Nyenz Agent {#AppVersion}
+AppVerName=Nyenz Automation Agent {#AppVersion}
 AppPublisher=Nyenz
 AppPublisherURL=https://github.com/nyenz/agent
 AppSupportURL=https://github.com/nyenz/agent/issues
@@ -25,7 +25,7 @@ OutputDir=..\dist
 OutputBaseFilename=FanOut-Setup-{#AppVersion}
 SetupIconFile=icons\agent.ico
 UninstallDisplayIcon={app}\NyenzAgent.exe
-UninstallDisplayName=Nyenz Agent
+UninstallDisplayName=Nyenz Automation Agent
 WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
@@ -36,10 +36,10 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.18362
 VersionInfoVersion={#AppVersion}
-VersionInfoProductName=Nyenz Agent
+VersionInfoProductName=Nyenz Automation Agent
 
 [Tasks]
-Name: "desktopicon"; Description: "Put a Nyenz Agent shortcut on my Desktop"; GroupDescription: "Shortcuts:"
+Name: "desktopicon"; Description: "Put a Nyenz Automation Agent shortcut on my Desktop"; GroupDescription: "Shortcuts:"
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
@@ -47,16 +47,18 @@ Type: filesandordirs; Name: "{app}\engine"
 Type: files; Name: "{app}\FanOut.exe"
 Type: files; Name: "{autoprograms}\FanOut.lnk"
 Type: files; Name: "{autodesktop}\FanOut.lnk"
+Type: files; Name: "{autoprograms}\Nyenz Agent.lnk"
+Type: files; Name: "{autodesktop}\Nyenz Agent.lnk"
 
 [Files]
 Source: "..\dist\NyenzAgent\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Nyenz Agent"; Filename: "{app}\NyenzAgent.exe"; Comment: "Works your screen, windows and chats for you"
-Name: "{autodesktop}\Nyenz Agent"; Filename: "{app}\NyenzAgent.exe"; Tasks: desktopicon
+Name: "{autoprograms}\Nyenz Automation Agent"; Filename: "{app}\NyenzAgent.exe"; Comment: "Works your screen, windows and chats for you"
+Name: "{autodesktop}\Nyenz Automation Agent"; Filename: "{app}\NyenzAgent.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\NyenzAgent.exe"; Description: "Open Nyenz Agent now"; Flags: nowait postinstall skipifsilent; Check: NewVersionWorks
+Filename: "{app}\NyenzAgent.exe"; Description: "Open Nyenz Automation Agent now"; Flags: nowait postinstall skipifsilent; Check: NewVersionWorks
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
@@ -141,6 +143,6 @@ begin
       MsgBox('The new version did not pass its test on this computer, so your old version was put back. Nothing was lost.', mbInformation, MB_OK);
   end
   else if not Works then
-    MsgBox('Nyenz Agent was installed but could not pass its own test. Run Windows Update, then install it again.', mbError, MB_OK);
+    MsgBox('Nyenz Automation Agent was installed but could not pass its own test. Run Windows Update, then install it again.', mbError, MB_OK);
   OpenAgain;
 end;

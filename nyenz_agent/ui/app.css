@@ -3,7 +3,7 @@
 @font-face { font-family: "Agent Text"; src: url(fonts/text-600.woff2) format("woff2"); font-weight: 600; }
 @font-face { font-family: "Agent Mono"; src: url(fonts/mono-500.woff2) format("woff2"); font-weight: 500; }
 
-/* Nyenz Agent's own look: a dispatcher's desk. Petrol for the live screen, signal yellow for "the agent is here".
+/* Nyenz Automation Agent's own look: a dispatcher's desk. Petrol for the live screen, signal yellow for "the agent is here".
    Colours only below: a look never changes size, place or behaviour. */
 :root, [data-theme="dispatch"] {
   --page: #EBEFED; --card: #DAE2DF; --field: #FCFDFC; --line: rgba(12,50,48,.14); --ink: #10211F; --soft: #495A57;
@@ -40,8 +40,8 @@ svg.i { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor;
 /* ---- the frame: pages on top, the desk in the middle, the command bar always at the bottom ---- */
 .app { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 58px minmax(0, 1fr) auto; height: 100dvh; }
 .top { display: flex; align-items: center; gap: 6px; padding: 0 var(--pad); background: linear-gradient(100deg, var(--sf-1), var(--sf-2)); color: var(--on); box-shadow: 0 6px 20px rgba(var(--deep), .22), inset 0 -1px 0 rgba(255,255,255,.12); position: relative; z-index: 3; }
-.brand { display: flex; align-items: center; gap: 10px; margin-right: 14px; font: 600 19px/1 var(--slab); white-space: nowrap; }
-.brand img { width: 32px; height: 32px; }
+.brand { display: flex; align-items: center; gap: 10px; margin-right: 14px; font: 600 17px/1 var(--slab); white-space: nowrap; }
+.brand span { display: grid; gap: 3px; } .brand small { font: 600 12.5px/1 "Agent Text", sans-serif; color: var(--accent); } .brand img { width: 34px; height: 34px; }
 .pages { display: flex; align-self: stretch; overflow-x: auto; scrollbar-width: none; flex: 1; min-width: 0; } .pages::-webkit-scrollbar, .track::-webkit-scrollbar, .tabs::-webkit-scrollbar { display: none; }
 .nav { position: relative; display: flex; align-items: center; gap: 8px; padding: 0 14px; font-weight: 600; font-size: 14.5px; color: var(--on-soft); white-space: nowrap; transition: color .2s, background .2s; }
 .nav:hover { color: var(--on); background: rgba(255,255,255,.07); }
@@ -209,7 +209,7 @@ h1, h2, h3 { font: 600 19px/1.25 var(--slab); overflow-wrap: anywhere; } h1 { fo
 
 @media (max-width: 1080px) { .nav span { display: none; } .nav.on span { display: inline; } .relay { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 860px) {
-  .brand span, .top .btn { font-size: 0; gap: 0; } .brand { margin-right: 2px; } .top .btn { width: 38px; padding: 0; } .nav { padding: 0 11px; }
+  .brand span { display: none; } .top .btn { font-size: 0; gap: 0; } .brand { margin-right: 2px; } .top .btn { width: 38px; padding: 0; } .nav { padding: 0 11px; }
   .main:has(> .split) { overflow: auto; align-content: start; } .split, .split.right { height: auto; grid-template-columns: minmax(0, 1fr); } .pane { overflow: visible; } .split { grid-template-rows: none; grid-auto-rows: max-content; } .rail { height: max-content; } .rail .scroll { flex: none; max-height: 300px; } .rail .scroll:has(.modes) { max-height: none; }
   .desk { height: 420px; } .answers { min-height: 320px; } .set { flex-wrap: wrap; } .set .side-c { flex-basis: 100%; } .step .inner { grid-template-columns: minmax(0, 1fr); } .acts { justify-content: flex-end; }
 }

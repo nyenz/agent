@@ -7,7 +7,7 @@ import sys
 
 def real_desktop():
     if sys.platform != "win32":
-        raise RuntimeError("Nyenz Agent controls Windows only.")
+        raise RuntimeError("Nyenz Automation Agent controls Windows only.")
     from .win import WindowsDesktop
 
     return WindowsDesktop()

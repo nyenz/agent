@@ -1,4 +1,4 @@
-"""Draw Nyenz Agent's icon: two windows on a petrol tile and the agent's yellow pointer working in the front one.
+"""Draw Nyenz Automation Agent's icon: two windows on a petrol tile and the agent's yellow pointer working in the front one.
 Run from the repo root:  python packaging/make_icon.py   (needs Pillow; not a runtime dependency)."""
 
 from __future__ import annotations
