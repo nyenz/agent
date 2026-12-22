@@ -29,6 +29,25 @@ def test_same_question_to_every_chat(make):
     assert desk.awake[0] is True and desk.awake[-1] is False
 
 
+def test_slow_browser_never_gets_the_persons_own_copied_text(make):
+    desk = FakeDesktop()
+    desk.slow_paste = 0.3  # with the test speed this is slower than a real 5 seconds
+    r = make(desk)
+    r.speed = 0.1
+    run = finish(r, r.add("ask", steps.chat_steps(plan("same", 1))))
+    assert desk.pages[1].asked == ["What is azolla?"] and run["saved"]["C1"]
+    assert desk.clip == "what the person had copied"
+
+
+def test_a_draft_already_in_the_box_is_not_lost_or_sent(make):
+    desk = FakeDesktop()
+    desk.on_open = lambda p: setattr(p, "draft", "my own unfinished words ")
+    r = make(desk)
+    run_id = r.add("ask", steps.chat_steps(plan("same", 1)))
+    wait_for(lambda: r.items[run_id]["status"] == "needs_you")
+    assert desk.pages[1].asked == [] and desk.pages[1].draft.startswith("my own unfinished words")
+
+
 def test_a_question_each(make):
     desk = FakeDesktop()
     p = plan("each")

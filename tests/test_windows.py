@@ -87,7 +87,8 @@ def test_the_computer_answers(desk):
     assert desk._find_app("notepad"), "the Start menu can be read"
 
 
-def test_question_goes_to_two_chats_and_answers_travel(runner, desk, site):
+@pytest.mark.parametrize("_again", range(4))
+def test_question_goes_to_two_chats_and_answers_travel(runner, desk, site, _again):
     from nyenz_agent import steps
 
     desk.set_clipboard("the person's own text")

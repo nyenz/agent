@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 
 from nyenz_agent.brains import BrainError, Reply
@@ -39,6 +40,7 @@ class FakeDesktop:
         self.held: set[str] = set()
         self.keys: list[str] = []
         self.password_focus = False
+        self.slow_paste = 0.0  # the program fetches the copied text this much later
 
     # windows
     def open(self, target, browser="", profile="", timeout=25.0):
@@ -122,7 +124,10 @@ class FakeDesktop:
         elif e.kind == "key_down":
             self.held.add(e.key)
             if e.key == "v" and "control" in self.held:
-                page.draft += (self.clip or "").replace("\r\n", "\n")
+                if self.slow_paste:
+                    threading.Timer(self.slow_paste, self._fetch, [page]).start()
+                else:
+                    self._fetch(page)
             elif e.key == "return" and page and page.draft and not page.dead_send:
                 page.asked.append(page.draft)
                 page.lines.append(page.draft)
@@ -133,6 +138,9 @@ class FakeDesktop:
             self.held.discard(e.key)
         elif e.kind == "unicode" and page:
             page.draft += e.text
+
+    def _fetch(self, page):
+        page.draft += (self.clip or "").replace("\r\n", "\n")
 
     def pointer(self):
         return self.mouse

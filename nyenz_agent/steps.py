@@ -186,26 +186,40 @@ def do_send(ctx, step: dict) -> None:
     label, question = step["window"], fill(step["text"], ctx.saved)
     win = need_window(ctx, label)
     hands = agent.Hands(ctx)
-    for attempt in (1, 2):
+    mark = _squash(question)[:60]
+    empty_at_first = True
+
+    def landed() -> bool:
+        """Our text, and nothing else in front of it, is in the message box (or attached to the page, as some sites do with long text)."""
+        box = ctx.desk.chat_box(win.hwnd)
+        inside = _squash(box.value) if box else ""
+        if not mark or inside.startswith(mark):
+            return True
+        return not inside and mark in _squash(ctx.desk.page_text(win.hwnd))[-6000 - len(question):] and mark not in _squash(before)
+
+    for attempt in (1, 2, 3):
         win = bring(ctx, win)
         box = chat_box_or_person(ctx, win)
         win = bring(ctx, win)
-        before = ctx.desk.page_text(win.hwnd)
+        if attempt == 1:
+            before = ctx.desk.page_text(win.hwnd)
+            empty_at_first = not (box and _squash(box.value))
         if box:
             hands.click_at(*box.centre)
         spot = ctx.desk.focused()
         if spot and spot.get("password"):
             raise StepFailed("The cursor is in a password box, so I stopped.")
-        hands.paste(question)
-        ctx.sleep(0.5)
-        filled = ctx.desk.chat_box(win.hwnd)
-        mark = _squash(question)[:40]
-        if not mark or (filled and mark in _squash(filled.value)) or mark in _squash(ctx.desk.page_text(win.hwnd))[-4000 - len(question):]:
+        if attempt > 1 and empty_at_first and box and _squash(box.value):
+            hands.keys("ctrl+a")  # clear a half paste of ours; a draft of the person is never cleared
+        if hands.paste(question, landed):
             break
-        if attempt == 2:
-            ctx.need_person("click", f"The text didn't land in {label}'s message box. Click inside the box and paste it with Ctrl+V, then press Continue here.",
-                            copy=question)
+        if attempt == 3 or not empty_at_first:
+            ctx.need_person("click", f"The message box of {label} doesn't hold the right text. Clear the box, paste with Ctrl+V, then press Continue "
+                            "here. Don't send it.", copy=question)
             win = bring(ctx, win)
+            if ctx.desk.chat_box(win.hwnd) and not landed():
+                raise StepFailed(f"The right text is not in {label}'s message box, so I did not send anything.")
+            break
     ctx.run["sent"] = {**ctx.run.get("sent", {}), label: {"before": before[-200_000:], "question": question}}
     ctx.commit()
     hands.keys("return")

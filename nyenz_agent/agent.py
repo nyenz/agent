@@ -195,14 +195,28 @@ class Hands:
         self.post(plan_events(cmd, None, self.held))
         time.sleep(0.12)
 
-    def paste(self, text: str) -> None:
-        """Paste text without losing what the person had copied."""
+    def paste(self, text: str, landed=None) -> bool:
+        """Paste text without losing what the person had copied.
+
+        Windows programs fetch the copied text a moment after Ctrl+V. The person's own text comes back only when ours has
+        been seen in place (`landed`), or after a safe while, so theirs can never be pasted by mistake.
+        """
         old = self.desk.get_clipboard()
         self.desk.set_clipboard(text)
-        self.keys("ctrl+v")
-        time.sleep(0.35)
-        if old is not None:
-            self.desk.set_clipboard(old)
+        try:
+            self.keys("ctrl+v")
+            if landed is None:
+                self.ctx.sleep(1.5)
+                return True
+            end = time.monotonic() + self.ctx.patience(8)
+            while time.monotonic() < end:
+                self.ctx.sleep(0.25)
+                if landed():
+                    return True
+            return False
+        finally:
+            if old is not None:
+                self.desk.set_clipboard(old)
 
     def judge(self, cmd: Command, look: Look | None):
         targets: list[dict] = []
