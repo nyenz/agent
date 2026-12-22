@@ -217,13 +217,13 @@ def test_settings_survive_bad_values_and_newer_versions(home):
     home.mkdir(parents=True)
     (home / "settings.json").write_text(json.dumps({"theme": "pink", "park_minutes": 30, "from_the_future": 1}))
     s = Settings()
-    assert s["theme"] == "cream" and s["park_minutes"] == 30
+    assert s["theme"] == "dispatch" and s["park_minutes"] == 30
     s.set("calm", True)
     assert json.loads((home / "settings.json").read_text())["from_the_future"] == 1
     with pytest.raises(ValueError):
         s.set("theme", "pink")
     (home / "settings.json").write_text("{broken")
-    assert Settings()["theme"] == "cream" and list(home.glob("settings.damaged-*"))
+    assert Settings()["theme"] == "dispatch" and list(home.glob("settings.damaged-*"))
 
 
 def test_grid_answers_become_screen_points():

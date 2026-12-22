@@ -28,6 +28,7 @@ The old app (FanOut, 0.2.x) controlled its own browser from the inside. Chat sit
 - The agent never clicks, solves or hides from a human check. It calls the person.
 - It never types in password boxes. Nothing goes online before he turned that on.
 - Failures are shown in plain words, never hidden.
+- Identity: a dispatcher's desk. Petrol is the live screen, yellow means "the agent is here" or the one main button; slab letters. The layout comes from the job: live screen, step track, path between chats, command bar. He does not want his other apps' colours copied here.
 - Design: shared pieces only, no browser-default controls, no underlined words, presets instead of colour choices.
 - The installer keeps its AppId, folder and `FanOut-Setup-` name, or older versions stop finding updates.
 

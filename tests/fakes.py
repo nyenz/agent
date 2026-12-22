@@ -53,7 +53,7 @@ class FakeDesktop:
         return page.win
 
     def windows(self):
-        return [p.win for p in self.pages.values()]
+        return sorted((p.win for p in self.pages.values()), key=lambda w: w.hwnd != self.front)  # the front one first, as Windows does
 
     def window(self, hwnd):
         page = self.pages.get(hwnd)
@@ -67,6 +67,9 @@ class FakeDesktop:
     def focus(self, hwnd):
         self.front = hwnd if hwnd in self.pages else self.front
         return hwnd in self.pages
+
+    def work_area(self):
+        return 0, 0, 1000, 800
 
     def place(self, hwnd, slot):
         x, y, w, h = slot_rect(slot, (0, 0, 1000, 800))

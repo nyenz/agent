@@ -22,7 +22,7 @@ _LOCK = threading.RLock()
 SETTINGS_VERSION = 1
 DEFAULTS: dict[str, Any] = {
     "version": SETTINGS_VERSION,
-    "theme": "cream",
+    "theme": "dispatch",
     "brain_order": "online_first",  # online_first | local_only
     "online_ok": False,  # the person agreed that pictures of the used window go to the online AI
     "local_model": "tiny",
@@ -38,7 +38,7 @@ DEFAULTS: dict[str, Any] = {
     "calm": False,
 }
 CHOICES = {
-    "theme": {"cream", "graphite", "forest"},
+    "theme": {"dispatch", "night", "plum"},
     "brain_order": {"online_first", "local_only"},
     "local_model": {"tiny", "small", "medium"},
 }

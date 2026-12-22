@@ -14,12 +14,13 @@ def probe(window, quit_all) -> None:
         end = time.monotonic() + 60
         while time.monotonic() < end and not window.evaluate_js("!!window.nyenzReady"):
             time.sleep(0.5)
-        for name in ("work", "chats", "saved", "answers", "brain", "settings"):
+        for name in ("desk", "chats", "tasks", "answers", "brain", "settings"):
             window.evaluate_js(f"go('{name}')")
             time.sleep(1.2)
-            seen["pages"].append(window.evaluate_js("document.querySelector('#main h1')?.textContent + ' | ' + document.querySelectorAll('#main button').length"))
+            seen["pages"].append(window.evaluate_js(
+                "document.querySelector('#main h1, #main h2')?.textContent + ' | ' + document.querySelectorAll('#main button').length"))
             _picture(name)
-        seen["font"] = window.evaluate_js("document.fonts.check('600 18px \"Plex Serif\"')")
+        seen["font"] = window.evaluate_js("document.fonts.check('600 18px \"Agent Slab\"')")
         seen["ready"] = window.evaluate_js("!!window.nyenzReady")
     except Exception as exc:
         seen["error"] = repr(exc)
