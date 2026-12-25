@@ -1,7 +1,17 @@
 # Installs the real setup file on this Windows machine and uses it the way a person would. Stops at the first problem.
 $ErrorActionPreference = "Stop"
 function Check($ok, $what) { if (-not $ok) { throw "FAILED: $what" }; Write-Host "OK: $what" }
-function Setup($file) { (Start-Process $file -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru).ExitCode }
+# Start a program and give back its exit code. Never waits for ever: after the limit it says what was still running.
+function Run($file, $arguments, $seconds = 240) {
+  $p = Start-Process $file -ArgumentList $arguments -PassThru; $null = $p.Handle
+  if (-not $p.WaitForExit($seconds * 1000)) {
+    Get-CimInstance Win32_Process | Where-Object { $_.Name -match "Nyenz|FanOut|unins|llama|_setup|\.tmp" } | ForEach-Object { Write-Host "STILL RUNNING: $($_.ProcessId) parent $($_.ParentProcessId) $($_.CommandLine)" }
+    Get-ChildItem "$env:NYENZ_AGENT_HOME\logs\agent.log" -ErrorAction SilentlyContinue | Get-Content -Tail 40 | Write-Host
+    throw "FAILED: $file $arguments did not finish in $seconds seconds"
+  }
+  $p.ExitCode
+}
+function Setup($file) { Run $file @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") }
 $setup = (Get-ChildItem dist\FanOut-Setup-*.exe | Select-Object -First 1).FullName
 $dir = "$env:LOCALAPPDATA\Programs\FanOut"; $app = "$dir\NyenzAgent.exe"
 $env:NYENZ_AGENT_HOME = "$env:RUNNER_TEMP\agent-data"
@@ -21,7 +31,7 @@ Check (-not ((Test-Path "$menu\Nyenz Agent.lnk") -or (Test-Path "$desk\Nyenz Age
 Check ((Get-Item $app).VersionInfo.FileDescription -eq "Nyenz Automation Agent") "Windows shows the new name for the program"
 $list = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" | Where-Object DisplayName -like "*Nyenz*"
 Check (@($list).Count -eq 1 -and $list.DisplayName -eq "Nyenz Automation Agent") "one entry in the Apps list, with the new name"
-Check ((Start-Process $app "--self-test" -Wait -PassThru).ExitCode -eq 0) "the installed app passes its own test"
+Check ((Run $app "--self-test" 120) -eq 0) "the installed app passes its own test"
 
 # the real window, every page
 $env:NYENZ_AGENT_CI = "$env:RUNNER_TEMP\probe.json"; $env:NYENZ_AGENT_CI_SHOTS = "$PWD\shots"
@@ -43,7 +53,7 @@ $env:NYENZ_AGENT_HOME = "$env:RUNNER_TEMP\agent-data"
 Start-Process $app "--background"; Start-Sleep 6
 Check (Get-Process NyenzAgent -ErrorAction SilentlyContinue) "it runs in the background without a window"
 Check ((Setup $setup) -eq 0) "updates over the open app"
-Check ((Start-Process $app "--self-test" -Wait -PassThru).ExitCode -eq 0) "works after the update"
+Check ((Run $app "--self-test" 120) -eq 0) "works after the update"
 Check ((Get-Content "$env:NYENZ_AGENT_HOME\marker.txt") -eq "keep me") "data kept through the update"
 
 # a broken update goes back to the version that works
@@ -53,10 +63,10 @@ $env:NYENZ_AGENT_FAIL_SELF_TEST = "1"
 Setup $setup | Out-Null
 Remove-Item Env:NYENZ_AGENT_FAIL_SELF_TEST
 Check (Test-Path "$dir\update-went-back.txt") "a new version that fails its test is taken back"
-Check ((Start-Process $app "--self-test" -Wait -PassThru).ExitCode -eq 0) "the old version works again"
+Check ((Run $app "--self-test" 120) -eq 0) "the old version works again"
 Check ((Get-Content "$env:NYENZ_AGENT_HOME\marker.txt") -eq "keep me") "data kept through the failed update"
 
-Start-Process "$dir\unins000.exe" "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+Run "$dir\unins000.exe" @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") | Out-Null
 for ($i = 0; $i -lt 60 -and (Test-Path $app); $i++) { Start-Sleep 1 }
 Check (-not (Test-Path $app)) "uninstall removes the program"
 Check (Test-Path "$env:NYENZ_AGENT_HOME\marker.txt") "uninstall keeps your data"
