@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Callable
 
+from . import care
 from . import steps as steps_mod
 from .brains import BrainError, Brains
 from .desktop.base import DesktopError, StopRun
@@ -246,7 +247,7 @@ class Runner:
             if not ask:
                 return
             if self.current == run_id and run["status"] == "needs_you":
-                if answer == "skip":
+                if answer == "skip" and ask["kind"] not in {"stuck", "yours"}:
                     raise ValueError("Stop the task instead, or do the step yourself and press Continue.")
                 self.answer = answer
                 return
@@ -256,6 +257,8 @@ class Runner:
                 run.setdefault("granted", {})[ask["message"]] = answer == "yes"
             elif ask["kind"] == "question" and answer:
                 run.setdefault("ai_history", []).append(f"- the user answered: {answer[:500]}")
+            elif ask["kind"] in {"stuck", "yours"}:
+                run["told"] = answer or "done"
             elif ask["kind"] in {"cut_off", "me"} and answer != "again":
                 run["at"] += 1
             run["committed"] = False
@@ -397,9 +400,10 @@ class Runner:
             while run["at"] < len(run["steps"]):
                 step = run["steps"][run["at"]]
                 ctx.log(steps_mod.describe(step), "step")
+                run["step_since"] = time.time()
                 ctx.status("Working")
                 ctx.check()
-                steps_mod.do(ctx, step)
+                self._step(ctx, step)
                 run["at"] += 1
                 run["committed"] = False
                 self.save(run)
@@ -418,6 +422,52 @@ class Runner:
             self.notify("A task stopped", str(exc))
         run["ended"] = time.time()
         self.save(run)
+
+    def _step(self, ctx: Ctx, step: dict) -> None:
+        """One step: by the agent, by the person, or skipped. A problem is never the end: clear it, look, then ask."""
+        run, job = ctx.run, steps_mod.describe(step)
+        told, cleared = run.pop("told", ""), False
+        if step.get("who") == "skip":
+            ctx.log("Skipped", "warn")
+            return
+        if step.get("who") == "me" and not told:
+            extra = " Copy the text with Ctrl+C, then press I did it." if step["kind"] in {"read", "copy"} else ""
+            told = ctx.need_person("yours", f"You do this one: {job}.{extra}") or "done"
+        while True:
+            try:
+                if told == "skip":
+                    ctx.log("Skipped", "warn")
+                    return
+                if told == "done":
+                    steps_mod.by_person(ctx, step)
+                    ctx.log("You did this step", "good")
+                    return
+                steps_mod.do(ctx, step)
+                return
+            except (steps_mod.StepFailed, BrainError, DesktopError) as exc:
+                problem = str(exc)
+            ctx.log(problem, "bad")
+            run.pop("seen", None)
+            if not cleared and told != "done" and not run.get("committed"):
+                cleared = True
+                if care.get_past(ctx, step, job, problem):
+                    ctx.log("Trying this step once more")
+                    continue
+            sent = " My question may have been sent already, so look before you choose Try again." if run.get("committed") else ""
+            seen = f" What I see: {run['seen']}" if run.get("seen") else ""
+            told = ctx.need_person("stuck", problem + sent + seen) or "done"
+            run["committed"], cleared = False, False
+
+    def step_by(self, run_id: str, index: int, who: str) -> None:
+        """Before a step starts: who does it. 'agent', 'me' or 'skip'."""
+        with self.lock:
+            run = self._get(run_id)
+            if not 0 <= index < len(run["steps"]) or index < run["at"] or (index == run["at"] and run["status"] in {"running", "needs_you"}):
+                raise ValueError("This step has started already.")
+            run["steps"][index].pop("who", None)
+            if who in {"me", "skip"}:
+                run["steps"][index]["who"] = who
+            self.save(run)
 
     def close(self) -> None:
         """The app is closing. A running task keeps its place and goes on next time."""

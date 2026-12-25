@@ -24,7 +24,15 @@ It replaces the old version. Answers saved by the old version stay in `%APPDATA%
 | AI brain | Download the free AI for this laptop, add free online brains, test their speed |
 | Settings | Look, start with Windows, keep awake, updates |
 
-The bar at the bottom of every page is where you say what to do.
+The bar at the bottom of every page is where you say what to do. The line above it always says what is happening now.
+
+## When a step doesn't work
+
+The task waits and asks you. **I did it**: you did the step by hand and it goes on. **Try again**. **Skip this step**. You can also press a coming step on the Desk and choose to do it yourself.
+
+## Browser profiles
+
+Write: `open all my Brave profiles`, `open Brave profile Claude at chatgpt`, or `how many Brave profiles do I have`.
 
 ## When a page asks "Verify you are human"
 

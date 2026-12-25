@@ -21,6 +21,8 @@ class Page:
         self.buttons: list[tuple[str, str, int, int]] = []  # role, name, x, y
         self.clicked: list[str] = []
         self.asked: list[str] = []
+        self.extras: list[tuple[str, int, int, object]] = []  # name, x, y, what a click does
+        self.popup = ""  # a pop-up in the way, closed by the button with this name
 
     def answer(self, question: str) -> str:
         return f"Answer {len(self.asked)} from {self.target}\nabout {question[:30]}"
@@ -40,17 +42,25 @@ class FakeDesktop:
         self.held: set[str] = set()
         self.keys: list[str] = []
         self.password_focus = False
+        self.installed = [{"id": "brave", "name": "Brave", "exe": "brave.exe", "profiles": [
+            {"folder": "Default", "name": "Nyenz"}, {"folder": "Profile 1", "name": "GE Solutions"}]},
+                          {"id": "edge", "name": "Microsoft Edge", "exe": "msedge.exe", "profiles": []}]
+        self.opened: list[tuple[str, str, str]] = []
         self.slow_paste = 0.0  # the program fetches the copied text this much later
 
     # windows
     def open(self, target, browser="", profile="", timeout=25.0):
         if target == "missing":
             raise DesktopError('I can\'t find an app called "missing" in the Start menu.')
+        self.opened.append((target, browser, profile))
         page = Page(len(self.pages) + 1, target)
         self.pages[page.win.hwnd] = page
         self.on_open(page)
         self.front = page.win.hwnd
         return page.win
+
+    def browsers(self):
+        return self.installed
 
     def windows(self):
         return sorted((p.win for p in self.pages.values()), key=lambda w: w.hwnd != self.front)  # the front one first, as Windows does
@@ -93,7 +103,7 @@ class FakeDesktop:
 
     def boxes(self, hwnd):
         page = self.pages[hwnd]
-        if page.check or page.signed_out:
+        if page.check or page.signed_out or page.popup:
             return []
         w = page.win
         return [Box(w.x + 20, w.y + w.h - 90, w.w - 40, 50, "Message", page.draft)]
@@ -105,7 +115,9 @@ class FakeDesktop:
         return ["Stop generating"] if self.pages[hwnd].pending else ["Send"]
 
     def controls(self, hwnd):
-        return []
+        page = self.pages[hwnd]
+        rows = [(page.popup, 500, 300, None)] * bool(page.popup) + page.extras + [(n, x, y, None) for _r, n, x, y in page.buttons]
+        return [{"name": n, "x": x, "y": y, "w": 100, "h": 40, "enabled": True, "type": 50000} for n, x, y, _f in rows]
 
     def focused(self):
         return {"role": "AXTextField", "title": "Message", "password": self.password_focus}
@@ -124,6 +136,13 @@ class FakeDesktop:
             for _role, name, x, y in page.buttons if page else []:
                 if x <= e.x < x + 100 and y <= e.y < y + 40:
                     page.clicked.append(name)
+            for name, x, y, run in list(page.extras) if page else []:
+                if x <= e.x < x + 100 and y <= e.y < y + 40:
+                    page.clicked.append(name)
+                    run()
+            if page and page.popup and 500 <= e.x < 600 and 300 <= e.y < 340:
+                page.clicked.append(page.popup)
+                page.popup = ""
         elif e.kind == "key_down":
             self.held.add(e.key)
             if e.key == "v" and "control" in self.held:

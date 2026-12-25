@@ -126,5 +126,44 @@ class AnswerWatch:
 _STOP = re.compile(r"^(stop|stop (?:generating|streaming|responding|response|answering|message)|cancel response)\b.{0,20}$", re.I)
 
 
+_COPY = re.compile(r"^copy(?: (?:response|message|answer|text|to clipboard))?$", re.I)
+_MORE = re.compile(r"^continue (?:generating|response|writing)$", re.I)
+_BROKE = re.compile(
+    r"something went wrong|network error|error (?:generating|occurred)"
+    r"|(?:couldn(?:'|\u2019)t|unable to|failed to) (?:generate|complete|load) (?:a |the )?(?:response|answer|message)", re.I)
+_RETRY = re.compile(r"^(retry|try again|regenerate(?: response)?)$", re.I)
+
+
+def is_copy_button(name: str) -> bool:
+    return bool(_COPY.match((name or "").strip()))
+
+
+def is_continue_button(name: str) -> bool:
+    return bool(_MORE.match((name or "").strip()))
+
+
+def is_retry_button(name: str) -> bool:
+    return bool(_RETRY.match((name or "").strip()))
+
+
+def broke(answer: str) -> bool:
+    """The site's own 'something went wrong' instead of an answer."""
+    return len(answer) < 300 and bool(_BROKE.search(answer))
+
+
+def same_answer(copied: str, read: str) -> bool:
+    """Is what the Copy button gave the answer that was read on the page? Formatting signs and link addresses may differ."""
+    a, b = (re.findall(r"\w+", re.sub(r"https?://\S+", " ", t).lower()) for t in (copied, read))
+    if not a or not b:
+        return False
+    have = set(a)
+    return sum(w in have for w in b) >= 0.8 * len(b) and len(a) >= 0.6 * len(b) and len(a) <= 1.6 * len(b) + 12
+
+
+def code_only(answer: str) -> str:
+    """The code blocks of a copied answer, without the ``` lines. '' when there are none."""
+    return "\n\n".join(m.strip("\n") for m in re.findall(r"^[ \t]*```[^\n]*\n(.*?)^[ \t]*```", answer.replace("\r\n", "\n"), re.S | re.M))
+
+
 def is_stop_button(name: str) -> bool:
     return bool(_STOP.match((name or "").strip()))

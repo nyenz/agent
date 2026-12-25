@@ -15,7 +15,7 @@ import time
 import webbrowser
 from pathlib import Path
 
-from . import APP_NAME, __version__, browsers, keys, speedtest, updater
+from . import APP_NAME, __version__, keys, speedtest, updater
 from . import steps as steps_mod
 from .brains import ONLINE, BrainError, Brains
 from .desktop import autostart
@@ -53,7 +53,7 @@ class Api:
         self._runner = Runner(desk, self._brains, self._settings, self._notify, watch_input, speed)
         self._tasks = Folder("tasks")
         self._tasks.empty_old()
-        self._browsers: list[dict] | None = None
+        self._scan = desk.browsers  # the browsers and profiles on this computer
         self._test: dict | None = None
         self._update: dict = {"state": "", "version": "", "notes": "", "percent": 0, "error": ""}
         self._release: updater.Release | None = None
@@ -92,7 +92,8 @@ class Api:
         r = self._runner
         with r.lock:
             runs = sorted(r.items.values(), key=lambda i: i["created"], reverse=True)[:200]
-            rows = [{k: run.get(k) for k in ("id", "name", "status", "at", "now", "error", "ask", "created", "ended", "source")} | {"total": len(run["steps"])}
+            rows = [{k: run.get(k) for k in
+                     ("id", "name", "status", "at", "now", "error", "ask", "created", "ended", "source", "step_since")} | {"total": len(run["steps"])}
                     for run in runs]
             rows = copy.deepcopy(rows)
         test = {k: v for k, v in self._test.items() if k != "stop"} if self._test else None
@@ -123,9 +124,21 @@ class Api:
 
     @call
     def browsers(self):
-        if self._browsers is None:
-            self._browsers = browsers.scan()
-        return {"browsers": [{k: b[k] for k in ("id", "name", "profiles")} for b in self._browsers]}
+        return {"browsers": [{k: b[k] for k in ("id", "name", "profiles")} for b in self._scan()]}
+
+    @call
+    def window_buttons(self):
+        """The buttons of the window behind this one, so a Press a button step needs no typing."""
+        desk = self._runner.desk
+        win = next((w for w in desk.windows() if not w.minimized), None)
+        if win is None:
+            raise ValueError("Open the window with the button first, then come back here.")
+        names = dict.fromkeys(c["name"].strip()[:80] for c in steps_mod.pressable(desk.controls(win.hwnd)))
+        return {"window": win.title[:80], "buttons": list(names)[:80]}
+
+    @call
+    def step_by(self, run_id, index, who):
+        self._runner.step_by(run_id, int(index), str(who))
 
     # ------------------------------------------------------------ doing things
     @call

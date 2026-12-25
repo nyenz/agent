@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -62,7 +63,46 @@ def scan() -> list[dict]:
 def command(browser: dict, url: str, profile: str = "") -> list[str]:
     """Open one new ordinary window. No special switches: it is the person's own browser, as they use it."""
     if browser["id"] == "firefox":
-        return [browser["exe"], "-new-window", url]
+        return [browser["exe"], "-new-window", *([url] if url else [])]
     known = {p["folder"] for p in browser["profiles"]}
     chosen = [f"--profile-directory={profile}"] if profile in known else []
-    return [browser["exe"], *chosen, "--new-window", url]
+    return [browser["exe"], *chosen, "--new-window", *([url] if url else [])]
+
+
+SITES = {"chatgpt": "chatgpt.com", "gpt": "chatgpt.com", "claude": "claude.ai/new", "gemini": "gemini.google.com/app", "google": "google.com", "youtube": "youtube.com",
+         "deepseek": "chat.deepseek.com", "qwen": "chat.qwen.ai", "grok": "grok.com", "gmail": "mail.google.com"}
+_WORDS = r"\b(open|start|launch|please|my|the|browsers?|windows?|profiles?|accounts?|called|named|of|with|in|new)\b"
+
+
+def understand(text: str, installed: list[dict], usual: str = "") -> dict | None:
+    """Commands about browser profiles: 'open all my Brave profiles', 'open Brave profile Claude at gemini', 'how many profiles do I have'.
+
+    None: the text is about something else. {'do': 'list'|'open', 'browser': ..., 'profiles': [...], 'url': ...} otherwise; 'unknown' names a profile that isn't there.
+    """
+    t = re.sub(r"\s+", " ", text.strip().rstrip(".!?")).lower()
+    named = next((b for b in installed if re.search(rf"\b{b['id']}\b", t)), None)
+    says_profile = bool(re.search(r"\bprofiles?\b", t))
+    if not installed or not (says_profile or named):
+        return None
+    b = named or next((b for b in installed if b["id"] == usual), None) or max(installed, key=lambda x: len(x["profiles"]))
+    out = {"do": "open", "browser": b, "profiles": [], "url": ""}
+    if says_profile and re.match(r"(how many|list|show|name|what|which|count)\b", t):
+        return out | {"do": "list"}
+    if not re.match(r"(please )?(open|start|launch)\b", t):
+        return None
+    site = re.search(r",? (?:at|on|to|and open|and go to|and visit) (\S+)$", t)
+    if site and (site[1] in SITES or re.fullmatch(r"(https?://)?[\w-]+(\.[\w-]+)+\S*", site[1])):
+        t, url = t[: site.start()], SITES.get(site[1], site[1])
+        out["url"] = url if "://" in url else "https://" + url
+    many = re.match(r"(?:please )?(?:open|start|launch) (all|every|each|both|\d+|two|three|four|five|six)\b", t)
+    if many and says_profile:
+        n = {"two": 2, "both": 2, "three": 3, "four": 4, "five": 5, "six": 6}.get(many[1]) or (int(many[1]) if many[1].isdigit() else len(b["profiles"]))
+        return out | {"profiles": b["profiles"][: max(1, n)]}
+    wanted = re.sub(r"\s+", " ", re.sub(_WORDS, " ", re.sub(rf"\b{b['id']}\b", " ", t))).strip()
+    if not wanted:
+        return None
+    names = [(p["name"].lower(), p) for p in b["profiles"]]
+    hits = [p for n, p in names if n == wanted] or [p for n, p in names if n.startswith(wanted)] or [p for n, p in names if wanted in n]
+    if len(hits) == 1 or (hits and hits[0]["name"].lower() == wanted):
+        return out | {"profiles": hits[:1]}
+    return out | {"unknown": wanted} if says_profile else None

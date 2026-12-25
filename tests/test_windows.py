@@ -121,6 +121,37 @@ def test_human_check_waits_and_goes_on_by_itself(runner, desk, site):
     assert run["saved"]["Guard"].startswith("Guard answer 1: I read 11 letters")
 
 
+def test_popup_is_closed_and_the_copy_button_is_used(runner, desk, site):
+    from nyenz_agent import steps
+
+    desk.set_clipboard("the person's own text")
+    run = finish(runner, runner.add("copy", steps.chat_steps({"mode": "same", "question": "hello there", "chats": [
+        {"name": "Copy", "url": f"{site}/chat.html?name=Copy&copy=1&popup=1", "browser": "edge"}]})))
+    log = [x["text"] for x in run["log"]]
+    assert 'Closed a pop-up with "Not now"' in log and any("own \"Copy\" button" in x for x in log), log
+    assert run["saved"]["Copy"].startswith("**Copy answer 1") and "let fern = 1;" in run["saved"]["Copy"]
+    assert desk.get_clipboard() == "the person's own text"
+
+
+def test_button_by_name_and_enter_that_does_nothing(runner, desk, site):
+    """The shop's search box ignores Enter, so the Search button must be pressed instead."""
+    run = finish(runner, runner.add("button", [
+        {"kind": "open", "what": f"{site}/shop.html", "browser": "edge", "window": "Shop"}, {"kind": "button", "what": "Cart", "window": "Shop"},
+        {"kind": "button", "what": "Newsletter", "window": "Shop", "optional": True}, {"kind": "press", "keys": "shift+tab", "window": "Shop"},
+        {"kind": "press", "keys": "shift+tab", "window": "Shop"}, {"kind": "do", "text": "type azolla and press enter"}]))
+    picture("search")
+    wait_for(lambda: any(w.title.startswith("Results azolla") for w in desk.windows()), 10)
+    assert any("Newsletter wasn't there" in x["text"] for x in run["log"])
+
+
+def test_browser_opens_without_an_address_and_profiles_are_read(runner, desk):
+    edge = next(b for b in desk.browsers() if b["id"] == "edge")
+    print(edge)
+    run = finish(runner, runner.add("profiles", [{"kind": "open", "what": "", "browser": "edge", "profile": "", "slot": "auto-left"},
+                                                 {"kind": "do", "text": "how many edge profiles do I have"}]))
+    assert "profile" in run["saved"]["Result"]
+
+
 def test_notepad_paste_and_copy(runner, desk):
     text = "Shopping:\nmilk, bread, eggs"
     run = finish(runner, runner.add("notepad", [{"kind": "open", "what": "notepad", "window": "Notes", "slot": "left"},

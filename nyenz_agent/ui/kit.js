@@ -72,29 +72,30 @@ function wrong(el, text) {
 let openDrop = null;
 function closeDrop() { openDrop?.(); openDrop = null; }
 /** Our own dropdown. It opens where there is room, above everything, and works with the keyboard. */
+/** A list that opens at `el`, where there is room, and is never cut off. */
+function menu(el, options, value, choose) {
+  if (openDrop) return closeDrop();
+  const r = el.getBoundingClientRect(), below = innerHeight - r.bottom - 14, above = r.top - 14, up = below < 220 && above > below, wide = Math.max(r.width, 200);
+  const box = h("div", { class: "drop", role: "listbox", style: `left:${Math.max(8, Math.min(r.left, innerWidth - wide - 8))}px;width:${wide}px;max-height:${Math.min(320, up ? above : below)}px;` + (up ? `bottom:${innerHeight - r.top + 5}px` : `top:${r.bottom + 5}px`) },
+    options.map((o) => h("button", { class: o.id === value ? "on" : "", role: "option", onclick: () => { closeDrop(); el.focus(); choose(o.id); } }, o.name, o.about && h("small", {}, o.about))));
+  const away = (e) => { if (!box.contains(e.target) && !el.contains(e.target)) closeDrop(); };
+  const key = (e) => {
+    const all = [...box.children], at = all.indexOf(document.activeElement);
+    if (e.key === "Escape") { closeDrop(); el.focus(); }
+    else if (e.key === "ArrowDown") all[(at + 1) % all.length]?.focus();
+    else if (e.key === "ArrowUp") all[(at - 1 + all.length) % all.length]?.focus();
+    else return;
+    e.preventDefault();
+  };
+  $("#layer").append(box); el.classList.add("open"); (box.querySelector(".on") || box.firstChild)?.focus();
+  setTimeout(() => document.addEventListener("pointerdown", away)); document.addEventListener("keydown", key); addEventListener("resize", closeDrop);
+  openDrop = () => { box.remove(); el.classList.remove("open"); document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", key); removeEventListener("resize", closeDrop); };
+  openDrop.at = el; openDrop.top = el.getBoundingClientRect().top;
+}
 function pick(value, options, set, { place = "Choose", disabled } = {}) {
   const label = h("span"), el = h("button", { class: "pick", type: "button", disabled, "aria-haspopup": "listbox" }, label, icon("chevron-down"));
   const show = () => { const o = options.find((x) => x.id === value); label.textContent = o ? o.name : place; };
-  const open = () => {
-    if (openDrop) return closeDrop();
-    const r = el.getBoundingClientRect(), below = innerHeight - r.bottom - 14, above = r.top - 14, up = below < 220 && above > below;
-    const box = h("div", { class: "drop", role: "listbox", style: `left:${Math.max(8, Math.min(r.left, innerWidth - Math.max(r.width, 190) - 8))}px;width:${Math.max(r.width, 190)}px;max-height:${Math.min(320, up ? above : below)}px;` + (up ? `bottom:${innerHeight - r.top + 5}px` : `top:${r.bottom + 5}px`) },
-      options.map((o) => h("button", { class: o.id === value ? "on" : "", role: "option", onclick: () => { value = o.id; show(); closeDrop(); el.focus(); set(o.id); } }, o.name, o.about && h("small", {}, o.about))));
-    const away = (e) => { if (!box.contains(e.target) && !el.contains(e.target)) closeDrop(); };
-    const key = (e) => {
-      const all = [...box.children], at = all.indexOf(document.activeElement);
-      if (e.key === "Escape") { closeDrop(); el.focus(); }
-      else if (e.key === "ArrowDown") all[(at + 1) % all.length]?.focus();
-      else if (e.key === "ArrowUp") all[(at - 1 + all.length) % all.length]?.focus();
-      else return;
-      e.preventDefault();
-    };
-    $("#layer").append(box); el.classList.add("open"); (box.querySelector(".on") || box.firstChild)?.focus();
-    setTimeout(() => document.addEventListener("pointerdown", away)); document.addEventListener("keydown", key); addEventListener("resize", closeDrop);
-    openDrop = () => { box.remove(); el.classList.remove("open"); document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", key); removeEventListener("resize", closeDrop); };
-    openDrop.at = el; openDrop.top = el.getBoundingClientRect().top;
-  };
-  el.addEventListener("click", open);
+  el.addEventListener("click", () => menu(el, options, value, (v) => { value = v; show(); set(v); }));
   show();
   return el;
 }

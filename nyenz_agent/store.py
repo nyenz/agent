@@ -34,6 +34,7 @@ DEFAULTS: dict[str, Any] = {
     "park_minutes": 10,
     "ai_max_turns": 20,
     "browser": "",
+    "close_popups": True,  # harmless ones only: "Not now", "No thanks", "Reject all"
     "welcome_done": False,
     "calm": False,
 }

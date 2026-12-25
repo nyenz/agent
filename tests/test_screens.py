@@ -35,9 +35,6 @@ def app(home):
 
     desk = FakeDesktop()
     api = Api(desk, watch_input=False, speed=0.05)
-    api._browsers = [{"id": "brave", "name": "Brave", "profiles": [
-        {"folder": "Default", "name": "Nyenz"}, {"folder": "Profile 1", "name": "GE Solutions"}]},
-        {"id": "edge", "name": "Microsoft Edge", "profiles": []}]
     api._engine.devices = [{"id": "Vulkan0", "name": "Intel(R) Iris(R) Xe Graphics"}]
     httpd = serve(0, api)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -88,7 +85,7 @@ def test_chats_from_start_to_answers(app):
     shot(page, "1-desk")
     chats(page)
     page.get_by_role("button", name="Add a chat").click()
-    choose(page, "Account", "GE Solutions")
+    choose(page, "Brave profile", "GE Solutions")
     page.get_by_role("button", name="Start chats").click()
     assert page.locator(".in.wrong").count() == 1
     page.get_by_label("Question", exact=True).fill("What is azolla good for?")
@@ -130,7 +127,7 @@ def test_the_desk_shows_where_it_works(app):
     box, screen = page.locator(".mini.here").bounding_box(), page.locator(".screen").bounding_box()
     assert abs(box["width"] / screen["width"] - 0.5) < 0.02, "the small screen shows the real place and size"
     shot(page, "5-working")
-    page.get_by_role("button", name="Stop", exact=True).click()
+    page.locator("#main").get_by_role("button", name="Stop", exact=True).click()
     page.get_by_role("tab", name="Stopped 1").wait_for()
 
 
@@ -191,10 +188,11 @@ def test_typing_is_never_lost_while_things_change(app):
 def test_pause_and_stop(app):
     page, api, _ = app
     page.get_by_role("button", name="Pause", exact=True).click()
-    page.get_by_role("button", name="Go on").wait_for()
+    page.locator("#status").get_by_text("Paused", exact=True).wait_for()
     run_id = api._runner.add("Long wait", [{"kind": "wait", "seconds": 5000}])
-    page.get_by_role("button", name="Go on").click()
-    page.get_by_role("button", name="Stop", exact=True).click()
+    page.locator("#status").get_by_text("1 task waits").wait_for()
+    page.locator("#top").get_by_role("button", name="Go on").click()
+    page.locator("#main").get_by_role("button", name="Stop", exact=True).click()
     wait_for(lambda: api._runner.items[run_id]["status"] == "stopped")
 
 
@@ -262,3 +260,63 @@ def test_every_page_fits(app, width):
         shot(page, f"w{width}-{name.replace(' ', '')}")
         if name == "Chats" and width < 860:  # nothing may be squeezed out of sight here
             assert page.evaluate("(() => { const e = document.querySelector('.rail .scroll'); return e.scrollHeight - e.clientHeight; })()") <= 1
+
+
+def test_a_problem_is_shown_and_handed_over(app):
+    page, api, desk = app
+    run_id = api._runner.add("Open two things", [
+        {"kind": "open", "what": "missing", "window": "A"}, {"kind": "wait", "seconds": 1}, {"kind": "press", "keys": "ctrl+t"}, {"kind": "wait", "seconds": 1}])
+    nav(page, "Settings")
+    page.locator("#status").get_by_text("Waiting for you").wait_for()
+    shot(page, "14-status")
+    page.locator("#status").get_by_role("button", name="Show").click()
+    page.get_by_text("This step didn't work").wait_for()
+    page.locator("button.block").nth(1).click()
+    page.locator(".drop").get_by_role("option", name="I do it").click()
+    page.locator(".block.mine").get_by_text("You do it").wait_for()
+    shot(page, "15-stuck")
+    page.get_by_role("button", name="Skip this step").click()
+    page.get_by_text("You do this one: Press ctrl+t").first.wait_for()
+    shot(page, "16-yours")
+    page.get_by_role("button", name="I did it").click()
+    wait_for(lambda: api._runner.items[run_id]["status"] == "done")
+    page.locator("#status").get_by_text("Finished", exact=True).wait_for()
+    assert "control+t" not in desk.keys
+
+
+def test_every_profile_gets_a_chat(app):
+    page, _, _ = app
+    chats(page)
+    page.get_by_text("2 Brave profiles found").wait_for()
+    choose(page, "Website", "Claude")
+    page.get_by_text("Same site and profile as chat 1").wait_for()
+    page.get_by_role("button", name="One chat for each profile").click()
+    assert page.locator(".seat:not(.add)").count() == 2 and page.locator(".warn").count() == 0
+    shot(page, "17-profiles")
+
+
+def test_new_steps_are_built(app):
+    page, api, desk = app
+    hwnd = desk.open("shop").hwnd
+    desk.pages[hwnd].buttons = [("AXButton", "Log out", 100, 100), ("AXButton", "Cart", 300, 100)]
+    nav(page, "Saved tasks")
+    page.get_by_role("button", name="New task").click()
+    page.get_by_placeholder("Example: Morning windows").fill("Leave")
+    page.get_by_label("What", exact=True).fill("chatgpt.com")
+    choose(page, "Place", "Share the screen")
+    choose(page, "Browser", "Brave")
+    choose(page, "Brave profile", "GE Solutions")
+    page.get_by_text("Add a step").click()
+    page.get_by_label("Step", exact=True).nth(1).click()
+    page.locator(".drop").get_by_role("option", name="Press a button").click()
+    page.get_by_text("Show its buttons").click()
+    page.locator(".drop").get_by_role("option", name="Log out").click()
+    page.get_by_role("switch", name="Go on if it isn't there").click()
+    page.get_by_role("button", name="Note and who does it").nth(1).click()
+    page.get_by_label("Note: what to do if").fill("If a pop-up asks to stay, press Leave.")
+    shot(page, "18-steps")
+    page.get_by_role("button", name="Save", exact=True).click()
+    page.locator(".rail .item.on").get_by_text("Leave").wait_for()
+    first, second = api.tasks()["tasks"][0]["steps"]
+    assert first == {"kind": "open", "what": "chatgpt.com", "slot": "auto", "browser": "brave", "profile": "Profile 1"}
+    assert second == {"kind": "button", "what": "Log out", "note": "If a pop-up asks to stay, press Leave.", "optional": True}
