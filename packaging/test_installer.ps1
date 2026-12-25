@@ -33,6 +33,16 @@ $list = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninst
 Check (@($list).Count -eq 1 -and $list.DisplayName -eq "Nyenz Automation Agent") "one entry in the Apps list, with the new name"
 Check ((Run $app "--self-test" 120) -eq 0) "the installed app passes its own test"
 
+$speech = "$PWD\ci-models\speech\ggml-small-q5_1.bin"
+if (Test-Path $speech) {
+  & "$PSScriptRoot\speak.ps1" "$env:RUNNER_TEMP\said.wav"
+  $code = Run $app @("--write-down", "$env:RUNNER_TEMP\said.wav", $speech, "$env:RUNNER_TEMP\words.json", "Notepad") 120
+  if ($code -ne 0) { Get-Content "$env:RUNNER_TEMP\words.error" -ErrorAction SilentlyContinue | Write-Host }
+  Check ($code -eq 0) "the installed app can write down speech"
+  $words = Get-Content "$env:RUNNER_TEMP\words.json" -Raw; Write-Host $words
+  Check ($words -match "notepad" -and $words -match "milk") "and the words are right"
+}
+
 # the real window, every page
 $env:NYENZ_AGENT_CI = "$env:RUNNER_TEMP\probe.json"; $env:NYENZ_AGENT_CI_SHOTS = "$PWD\shots"
 $p = Start-Process $app -PassThru

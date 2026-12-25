@@ -2,6 +2,11 @@
 
 All notable changes. Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.7.0] - 2026-12-25
+
+### Added
+- **Talking to it**: press the microphone in the bar and say what it should do, in English. It stops by itself when you are quiet, and the words appear in the bar so you can check them before you press Do it. Everything stays on the laptop: one download of 190 MB (AI brain page), then no internet is needed. The recording is deleted at once.
+
 ## [1.6.0] - 2026-12-25
 
 ### Added

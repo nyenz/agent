@@ -46,8 +46,9 @@ def self_test() -> int:
         import webview
         from PIL import Image
 
-        from nyenz_agent import api, local_ai
+        from nyenz_agent import accounts, api, laptop, local_ai, voice
 
+        assert accounts and laptop and voice
         assert mss and pystray and webview and Image and api
         if sys.platform == "win32":
             from nyenz_agent.desktop import real_desktop
@@ -63,6 +64,10 @@ def self_test() -> int:
             out = subprocess.run([str(paths.engine_exe()), "--version"], capture_output=True, text=True, timeout=60, creationflags=local_ai.NO_WINDOW,
                                  cwd=paths.engine_exe().parent, errors="replace")
             assert out.returncode == 0, "the AI engine"
+            import sounddevice
+            from pywhispercpp.model import Model
+
+            assert sounddevice and Model, "hearing"
         log.info("Self-test passed (%s)", __version__)
         return 0
     except Exception:
@@ -118,7 +123,12 @@ def main() -> int:
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("--background", action="store_true")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--write-down", nargs=4, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.write_down:
+        from nyenz_agent.voice import helper
+
+        return helper(args.write_down)
     logs.setup()
     threading.excepthook = lambda a: log.error("Error in a helper", exc_info=(a.exc_type, a.exc_value, a.exc_traceback))
     if args.self_test:

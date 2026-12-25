@@ -313,3 +313,33 @@ def test_speed_test_with_the_real_model(runner):
     result = speedtest.run(runner.brains.local)
     print(result)
     assert result["error"] == "" and result["right"] >= 3
+
+
+def test_spoken_words_are_written_down(home, tmp_path):
+    """Windows' own voice says a sentence, the real speech model writes it, through the app's own small program."""
+    import subprocess
+
+    from nyenz_agent.voice import Voice
+
+    v = Voice()
+    assert v.here(), "the speech model was not downloaded for this test"
+    wav = tmp_path / "said.wav"
+    subprocess.run(["powershell", "-NoProfile", "-File", str(Path(__file__).parent.parent / "packaging" / "speak.ps1"), str(wav)], check=True, timeout=60)
+    began = time.monotonic()
+    text = v.words(wav, tmp_path)
+    print(round(time.monotonic() - began, 1), "s", text)
+    assert "notepad" in text.lower() and "milk" in text.lower() and "ChatGPT" in text
+
+
+def test_no_microphone_is_said_in_plain_words(home):
+    import sounddevice as sd
+
+    from nyenz_agent.voice import Voice
+
+    if any(d["max_input_channels"] for d in sd.query_devices()):
+        pytest.skip("this computer has a microphone")
+    v = Voice()
+    v.start()
+    wait_for(lambda: v.state == "idle")
+    print(v.error)
+    assert "microphone" in v.error

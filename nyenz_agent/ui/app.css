@@ -60,7 +60,13 @@ svg.i { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor;
 .command { display: flex; align-items: flex-end; gap: 10px; padding: 12px var(--pad); background: var(--card); box-shadow: 0 -8px 24px rgba(var(--deep), .10), inset 0 1px 0 var(--line), inset 0 2px 0 rgba(255,255,255,.25); z-index: 2; }
 [data-theme="night"] .command { box-shadow: 0 -8px 24px rgba(0,0,0,.3), inset 0 1px 0 var(--line); }
 .command .say { position: relative; flex: 1; min-width: 0; }
-.command .say svg { position: absolute; left: 14px; top: 14px; color: var(--accent-deep); fill: var(--accent); }
+.command .say .in { padding-right: 52px; }
+#mic { --loud: 0; position: absolute; right: 5px; bottom: 5px; min-width: 36px; height: 36px; display: grid; place-items: center; }
+#mic .btn { width: 36px; height: 36px; min-height: 0; padding: 0; box-shadow: none; background: transparent; } #mic .btn:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+#mic .btn svg { position: static; fill: none; color: var(--ink); }
+#mic.listening .btn { background: var(--accent); box-shadow: 0 0 0 calc(2px + var(--loud) * 9px) color-mix(in srgb, var(--accent) 45%, transparent); transition: box-shadow .18s; }
+#mic.writing .btn { opacity: .5; }
+.command .say > svg { position: absolute; left: 14px; top: 14px; color: var(--accent-deep); fill: var(--accent); }
 .command textarea.in { min-height: 46px; height: 46px; max-height: 150px; padding: 11px 14px 11px 42px; font-size: 16px; }
 .command .btn { min-height: 46px; } .command textarea::placeholder { white-space: nowrap; }
 

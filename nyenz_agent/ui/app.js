@@ -60,6 +60,8 @@ function nowLine() {
   const more = [side && `${side} more open`, line && `${line} in line`].filter(Boolean).join(", ");
   if (S.recording) { const n = S.recording.steps.length; return { tone: "bad", ic: "circle-dot", head: "Watching you", what: n ? `${n} ${n === 1 ? "step" : "steps"} so far. Last: ${S.recording.steps.at(-1)}` : "Do the job once, the way you always do it", act: ["I am done", "watched"] }; }
   if (wait && (!r || r.id === wait.id)) return { tone: "wait", ic: "hand", head: "Waiting for you", what: `${wait.name}: ${wait.ask.message}`, time: span(now - wait.ask.since), act: page === "desk" ? null : ["Show", "desk"] };
+  if (S.voice.state === "listening") return { tone: "good", ic: "mic", head: "Listening", what: "Say what I should do. I stop by myself when you are quiet", act: ["Cancel", "hush"] };
+  if (S.voice.state === "writing") return { tone: "good", ic: "", head: "Writing", what: "Turning what you said into text" };
   if (S.paused) return { tone: "wait", ic: "pause", head: "Paused", what: r ? `${r.name}, at step ${Math.min(r.at + 1, r.total)} of ${r.total}` : line ? `${line} ${line === 1 ? "task waits" : "tasks wait"} until you press Go on` : "New tasks wait until you press Go on", act: ["Go on", "go"] };
   if (r) { const held = /^(You are using|The laptop is locked)/.test(r.now); return { tone: held ? "wait" : "good", ic: held ? "hand" : "", head: held ? "Waiting" : "Working", what: `Step ${Math.min(r.at + 1, r.total)} of ${r.total}: ${r.now && r.now !== "Working" ? r.now : full?.labels?.[r.at] || r.name}`, time: span(now - (r.step_since || now)) + (S.full ? `, ${S.full}` : "") + (more ? ` \u00b7 ${more}` : ""), act: ["Stop", "stop"] }; }
   const last = runs().filter((x) => x.ended && now - x.ended < 900 && !OPEN.includes(x.status)).sort((a, b) => b.ended - a.ended)[0];
@@ -76,7 +78,7 @@ function drawStatus() {
   if (same && old) { old.textContent = n.time || ""; return; } // only the clock moved: the buttons stay as they are
   box.dataset.key = JSON.stringify({ ...n, time: 0 });
   box.className = "status " + n.tone;
-  const run = { nap: async () => { await ask("wake_now", n.act[2]); await refresh(); }, watched: stopWatching, keep: () => keepWay(n.act[2]), mine: () => keepMine(n.act[2]), desk: () => go("desk"), answers: () => { openRun = n.act[2]; go("answers"); }, go: async () => { await ask("pause", false); await refresh(); }, stop: async () => { const r = nowRun(); if (r) await ask("stop", r.id); await refresh(); } };
+  const run = { hush: async () => { await ask("voice", "cancel"); await refresh(); }, nap: async () => { await ask("wake_now", n.act[2]); await refresh(); }, watched: stopWatching, keep: () => keepWay(n.act[2]), mine: () => keepMine(n.act[2]), desk: () => go("desk"), answers: () => { openRun = n.act[2]; go("answers"); }, go: async () => { await ask("pause", false); await refresh(); }, stop: async () => { const r = nowRun(); if (r) await ask("stop", r.id); await refresh(); } };
   box.replaceChildren(...[n.ic ? icon(n.ic) : h("i", { class: "live" }), h("b", {}, n.head), h("span", { class: "what" }, n.what), h("span", { class: "mono" }, n.time || ""),
     n.act && btn(n.act[0], run[n.act[1]], { small: true, kind: n.tone === "wait" ? "main-b" : "", title: null })].filter(Boolean));
 }
@@ -105,7 +107,29 @@ function drawCommand() {
   };
   box.addEventListener("input", () => { fit(); if (box.classList.contains("wrong")) { box.classList.remove("wrong"); document.querySelectorAll(".toast.bad").forEach((t) => t.remove()); } });
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); start(); } });
-  $("#command").replaceChildren(h("div", { class: "say" }, icon("mouse-pointer-2"), box), btn("Do it", start, { kind: "main-b", ic: "play" }));
+  heard = (words) => { box.value = (box.value.trim() ? box.value.trim() + " " : "") + words; fit(); box.focus(); box.setSelectionRange(box.value.length, box.value.length); };
+  $("#command").replaceChildren(h("div", { class: "say" }, icon("mouse-pointer-2"), box, h("span", { id: "mic" })), btn("Do it", start, { kind: "main-b", ic: "play" }));
+}
+let heard = null, micSeen = "", saidCount = -1, micError = "";
+async function getHearing() { if (await confirmBox("Download the hearing part?", `It turns what you say into text on this laptop, so nothing you say goes to the internet. One download of ${gb(S.voice.size)}.`, "Download")) { await ask("voice", "get"); await refresh(); } }
+/** The microphone button: ready, listening (its ring follows the voice), writing. */
+function drawMic() {
+  const v = S.voice, d = v.download && !v.download.finished && !v.download.error ? v.download : null, spot = $("#mic");
+  if (!spot) return;
+  if (saidCount < 0) saidCount = v.count;
+  if (v.count !== saidCount) { saidCount = v.count; heard?.(v.text); }
+  if (v.error !== micError) { micError = v.error; if (v.error) toast(v.error, "wait"); }
+  if (v.download?.error && micError !== v.download.error) { micError = v.download.error; toast(v.download.error, "bad"); }
+  spot.style.setProperty("--loud", v.state === "listening" ? v.level : 0);
+  const now = [v.state, v.here, d && Math.floor((d.done / d.total) * 100)].join();
+  if (now === micSeen && spot.firstChild) return;
+  micSeen = now;
+  spot.className = v.state;
+  spot.replaceChildren(d ? h("span", { class: "hint mono" }, `${Math.floor((d.done / d.total) * 100)}%`) : btn("", async () => {
+    if (v.state === "writing") return;
+    if (v.state === "listening") await ask("voice", "finish"); else if (!v.here) await getHearing(); else { micError = ""; await ask("voice", "start"); }
+    await refresh();
+  }, { ic: v.state === "listening" ? "square" : "mic", title: v.state === "listening" ? "Stop listening" : v.state === "writing" ? "Writing down what you said" : "Say it instead of typing", disabled: v.state === "writing" }));
 }
 let lineTab = "open";
 async function added(id, known) {
@@ -443,7 +467,9 @@ function drawBrain() {
       toggle(S.settings.online_ok, async (v) => { const r = await ask("set", "online_ok", v); await refresh(); return r.ok; }, "Use online brains")))),
     h("div", { class: "relay" }, part(() => [S.online.map((o) => [o.has_key, o.resting > 0]), S.settings.online_ok, S.settings.brain_order, S.test?.running, results, editKey], () => laneOrder().map((l, i) => l.online ? onlineLane(l.online, l.on ? i + 1 : 0) : null)),
       h("section", { class: "panel lane" }, part(() => [laneOrder().map((l) => l.on)], () => place(laneOrder().filter((l) => l.on).length), {}), h("div", {}, h("h2", {}, "This laptop"), h("p", { class: "hint" }, "Free and private. Works without internet.")),
-        part(() => [S.local.models, S.local.download, S.local.graphics, S.settings.allow_processor, S.test?.running, results], drawLocal, { class: "lane" })))];
+        part(() => [S.local.models, S.local.download, S.local.graphics, S.settings.allow_processor, S.test?.running, results], drawLocal, { class: "lane" }))),
+    part(() => [S.voice.here, S.voice.download], () => { const v = S.voice, d = v.download && !v.download.finished ? v.download : null; return h("section", { class: "card" }, h("div", { class: "row" }, icon("mic"), h("div", { class: "grow" }, h("b", {}, "Talking to it"), h("p", { class: "hint" }, d?.error || (v.here ? "Press the microphone below and speak English. The words appear in the bar, so you can check them first. What you say stays on this laptop." : `Say it instead of typing. One download of ${gb(v.size)}, then it works without internet.`))),
+      v.here ? btn("Remove", async () => { if (await confirmBox("Remove the hearing part?", `This frees ${gb(v.size)}. You can download it again.`, "Remove")) { await ask("voice", "remove"); await refresh(); } }, { small: true, ic: "trash-2" }) : d && !d.error ? btn("Stop", async () => { await ask("voice", "stop_get"); await refresh(); }, { small: true, ic: "square" }) : btn(d ? "Go on" : "Download", async () => { await ask("voice", "get"); await refresh(); }, { small: true, ic: "download" })), d && !d.error && bar(d.done / d.total)); })];
 }
 const usesOnline = () => S.settings.online_ok && S.settings.brain_order === "online_first";
 const laneOrder = () => [...S.online.map((o) => ({ online: o, on: usesOnline() })), { on: true }];
@@ -501,7 +527,7 @@ function drawSettings() {
 }
 
 // ------------------------------------------------------------------ keeping up to date
-function redraw() { for (const f of [...live]) f(); drawStatus(); }
+function redraw() { for (const f of [...live]) f(); drawStatus(); drawMic(); }
 let asleep = false, rouse = null, asked = 0, topSeen = "", pinged = new Set();
 async function refresh() {
   const mine = ++asked;
@@ -522,9 +548,10 @@ async function begin() {
   await refresh();
   if (!S) return setTimeout(begin, 300);
   document.documentElement.dataset.theme = S.settings.theme;
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.voice.state === "listening") ask("voice", "cancel"); });
   document.addEventListener("contextmenu", (e) => { if (!e.target.closest(".in, pre")) e.preventDefault(); });
   drawCommand(); go("desk");
-  (async function loop() { for (;;) { await new Promise((k) => { rouse = k; setTimeout(k, asleep || document.hidden ? 5000 : 700); }); await refresh(); } })();
+  (async function loop() { for (;;) { await new Promise((k) => { rouse = k; setTimeout(k, asleep || document.hidden ? 5000 : S.voice.state !== "idle" ? 180 : 700); }); await refresh(); } })();
   window.nyenzWake = () => rouse?.(); document.addEventListener("visibilitychange", () => document.hidden || rouse?.());
   window.nyenzReady = true;
 }

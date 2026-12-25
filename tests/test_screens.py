@@ -396,3 +396,36 @@ def test_the_laptop_page(app, monkeypatch):
     shot(page, "24-laptop")
     page.get_by_role("button", name="Empty").click()
     page.get_by_text("Emptied.").wait_for()
+
+
+def test_saying_it_instead_of_typing(app, monkeypatch):
+    page, api, _desk = app
+    v = api._voice
+    page.get_by_role("button", name="Say it instead of typing").click()
+    expect_text = "nothing you say goes to the internet"
+    assert expect_text in page.locator("body").inner_text()
+    page.keyboard.press("Escape")
+    import threading
+
+    go = threading.Event()
+    monkeypatch.setattr(v, "here", lambda: True)
+
+    def work():
+        v.level = 0.6
+        go.wait(20)
+        v.text, v.count, v.state = "open Notepad and write milk", v.count + 1, "idle"
+        v._busy.release()
+        v.changed()
+    monkeypatch.setattr(v, "_work", work)
+    if page.get_by_role("button", name="Cancel").count():
+        page.get_by_role("button", name="Cancel").first.click()
+    page.get_by_role("textbox", name="What should I do?").fill("Please")
+    page.wait_for_timeout(1200)  # the window looks again
+    page.get_by_role("button", name="Say it instead of typing").click()
+    page.get_by_text("Listening", exact=True).wait_for()
+    shot(page, "25-listening")
+    go.set()
+    wait_for(lambda: page.get_by_role("textbox", name="What should I do?").input_value() == "Please open Notepad and write milk")
+    page.evaluate("go('brain')")
+    page.get_by_text("Talking to it").scroll_into_view_if_needed()
+    shot(page, "26-talking")

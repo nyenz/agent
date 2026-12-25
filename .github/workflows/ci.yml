@@ -48,6 +48,16 @@ jobs:
           while not (e.download.get('finished') or e.download.get('error')): time.sleep(1)
           print(e.download); sys.exit(bool(e.download['error']))"
         env: { NYENZ_AGENT_MODELS: "${{ github.workspace }}/ci-models" }
+      - uses: actions/cache@v4
+        id: speech
+        with: { path: ci-models/speech, key: speech-small-q5_1 }
+      - name: The speech model, through the app's own downloader
+        if: steps.speech.outputs.cache-hit != 'true'
+        run: |
+          python -c "import sys,time; from nyenz_agent.voice import Voice; v=Voice(); v.get()
+          while not (v.download['finished'] or v.download['error']): time.sleep(1)
+          print(v.download); sys.exit(bool(v.download['error']))"
+        env: { NYENZ_AGENT_MODELS: "${{ github.workspace }}/ci-models" }
       - name: No welcome tour in the test machine's brand-new Edge
         shell: pwsh
         run: |

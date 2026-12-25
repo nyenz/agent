@@ -6,6 +6,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+from conftest import wait_for
 
 from nyenz_agent import agent, brains, keys, local_ai, speedtest, updater
 from nyenz_agent.desktop.base import Box, Win, pick_chat_box, slot_rect
@@ -362,3 +363,56 @@ def test_the_laptop_in_plain_words():
     assert verdict(full)["tone"] == "bad" and "Brave takes the most, 6.1 GB" in verdict(full)["why"]
     assert friendly("svchost.exe") == "Windows itself" and friendly("brave.exe") == "Brave" and friendly("Blender.exe") == "Blender"
     assert {p["id"] for p in space()} == {"app", "models", "data", "logs"}
+
+
+# ---------------------------------------------------------------- talking
+def test_ears_know_when_you_are_done():
+    from nyenz_agent.voice import Ears
+
+    def hear(*parts):
+        ears = Ears()
+        for loud, seconds in parts:
+            for _ in range(round(seconds * 10)):
+                if what := ears.feed(loud):
+                    return what, round(ears.time, 1)
+        return "", 0
+    assert hear((0.002, 1), (0.05, 3), (0.002, 1), (0.05, 2), (0.002, 5)) == ("done", 8.8), "a short stop in the middle is no end"
+    assert hear((0.002, 20)) == ("nothing", 8.0)
+    assert hear((0.03, 2), (0.15, 3), (0.03, 9))[0] == "done", "a fan or a noisy street"
+    assert hear((0.1, 2), (0.004, 9))[0] == "done", "talking from the first moment"
+    assert hear((0.002, 1), (0.05, 200)) == ("done", 90.0)
+
+
+def test_heard_words_are_tidied():
+    from nyenz_agent.voice import tidy
+
+    assert tidy([" Ask chat GPT ", "[BLANK_AUDIO]", " what azolla is. (music)"]) == "Ask ChatGPT what azolla is."
+    assert tidy(["[BLANK_AUDIO]"]) == ""
+
+
+def test_listening_from_start_to_words(home, monkeypatch):
+    import math
+    from array import array
+
+    from nyenz_agent import voice
+
+    v = voice.Voice()
+    with pytest.raises(ValueError, match="Download"):
+        v.start()
+    monkeypatch.setattr(v, "here", lambda: True)
+    tone = array("h", (int(6000 * math.sin(i / 5)) for i in range(1600))).tobytes()
+
+    def talk(blocks):
+        monkeypatch.setattr(v, "microphone", lambda: iter(blocks))
+        v.start()
+        wait_for(lambda: v.state == "idle")
+
+    seen = []
+    monkeypatch.setattr(v, "words", lambda sound, _f: seen.append(sound) or "open Notepad")
+    talk([bytes(3200)] * 5 + [tone] * 15 + [bytes(3200)] * 30)
+    assert (v.text, v.count, v.error) == ("open Notepad", 1, "") and not seen[0].parent.exists(), "the recording is gone"
+    talk([bytes(3200)] * 100)
+    assert "heard nothing" in v.error and v.count == 1
+    monkeypatch.setattr(v, "words", lambda *_a: "")
+    talk([tone] * 15 + [bytes(3200)] * 30)
+    assert "no words" in v.error and v.count == 1
