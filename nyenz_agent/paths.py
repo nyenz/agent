@@ -54,3 +54,24 @@ def engine_exe() -> Path:
     if override:
         return Path(override)
     return program_dir() / "engine" / ("llama-server.exe" if sys.platform == "win32" else "llama-server")
+
+
+def user_folder(name: str) -> Path:
+    """The person's own Documents or Downloads, also when Windows keeps it in OneDrive or on another disk."""
+    override = os.environ.get("NYENZ_AGENT_HOME")
+    if override:
+        base = Path(override) / name
+        base.mkdir(parents=True, exist_ok=True)
+        return base
+    if sys.platform == "win32":
+        import winreg
+
+        value = {"Documents": "Personal", "Downloads": "{374DE290-123F-4565-9164-39C4925E467B}"}[name]
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as key:
+                found = Path(os.path.expandvars(winreg.QueryValueEx(key, value)[0]))
+            if found.is_dir():
+                return found
+        except OSError:
+            pass
+    return Path.home() / name

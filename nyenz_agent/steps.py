@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import re
 import time
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import agent, care
+from . import accounts, agent, care
 from .desktop.base import DesktopError, StopRun, Win
+from .paths import user_folder
 from .reading import (
     AnswerWatch,
     broke,
@@ -19,20 +21,29 @@ from .reading import (
     is_retry_button,
     is_stop_button,
     limit_message,
+    new_limit,
     same_answer,
     sign_in_page,
 )
 from .store import data_dir, read_json, write_json
 
-KINDS = {"open", "send", "read", "paste", "press", "copy", "wait", "me", "do", "button", "popups", "type"}
-LIMITS = {"text": 50_000, "what": 500, "window": 60, "save": 60, "message": 500, "keys": 40, "browser": 20, "profile": 80, "slot": 14, "note": 400}
+KINDS = {"open", "send", "read", "paste", "press", "copy", "wait", "me", "do", "button", "popups", "type", "signin", "signout", "attach", "tofile", "download"}
+LIMITS = {"text": 50_000, "what": 3000, "window": 60, "save": 60, "message": 500, "keys": 40, "browser": 20, "profile": 80, "slot": 14, "note": 400, "account": 80}
 FLAGS = ("enter", "optional", "ask")  # press Enter after; go on when the button isn't there; ask before doing it
-WORDS = {"who": {"me", "skip"}, "take": {"code"}, "pick": {"last"}}
+WORDS = {"who": {"me", "skip"}, "take": {"code", "panel"}, "pick": {"last"}}
 MAX_STEPS = 200
 
 
 class StepFailed(Exception):
     """Plain words for the person."""
+
+
+class LimitReached(StepFailed):
+    """The site's own limit for this account."""
+
+    def __init__(self, message: str, said: str, window: str) -> None:
+        super().__init__(message)
+        self.said, self.window = said, window
 
 
 def clean(steps: Any) -> list[dict]:
@@ -53,13 +64,15 @@ def clean(steps: Any) -> list[dict]:
         step.update({k: raw[k] for k, allowed in WORDS.items() if raw.get(k) in allowed})
         if raw["kind"] == "wait":
             step["seconds"] = max(1, min(86_400, int(raw.get("seconds") or 5)))
-        needed = {"open": "what", "send": "text", "paste": "text", "press": "keys", "do": "text", "me": "message", "button": "what", "type": "text"}.get(step["kind"])
+        needed = {"open": "what", "send": "text", "paste": "text", "press": "keys", "do": "text", "me": "message", "button": "what", "type": "text", "signin": "account", "signout": "account", "attach": "what", "tofile": "text", "download": "what"}.get(step["kind"])  # noqa: E501
         if step["kind"] == "open" and not step.get("what") and step.get("browser"):
             step["what"] = "browser:"  # only the browser, with the chosen profile
         if needed and not step.get(needed):
             raise ValueError(f"Step {n} is not filled in yet.")
         if step["kind"] in {"send", "read"} and not step.get("window"):
             raise ValueError(f"Step {n}: choose which window.")
+        if isinstance(raw.get("after"), (int, float)):
+            step["after"] = raw["after"]  # not before this moment: a used-up account is ready again then
         if step["kind"] == "press":
             from .freefall.act.keys import parse_combo
 
@@ -99,6 +112,9 @@ def chat_steps(plan: dict) -> list[dict]:
         while name in names:
             name += f" {n}"
         names.append(name)
+        if chat.get("account"):
+            steps.append({"kind": "signin", "account": str(chat["account"]), "window": name, "slot": f"grid:{n}/{len(chats)}"})
+            continue
         url = str(chat.get("url") or "").strip()
         if not url:
             raise ValueError(f"{name}: fill in its web address.")
@@ -141,6 +157,9 @@ def describe(step: dict) -> str:
         "read": f"Wait for {step.get('window')}'s answer", "paste": f"Paste: {short(step.get('text', ''))}", "press": f"Press {step.get('keys')}",
         "copy": f"Copy and save as {step.get('save', 'Copied')}", "wait": f"Wait {step.get('seconds')} seconds", "me": f"Wait for you: {short(step.get('message', ''))}",
         "do": short(step.get("text", "")), "button": f"Press the button {short(step.get('what', ''))}", "popups": "Close pop-ups",
+        "attach": f"Attach {short(step.get('what', ''))}", "tofile": f"Save as a file: {step.get('what') or 'Answer'}",
+        "download": f"Download with {short(step.get('what', ''))}",
+        "signin": f"Sign in: {step.get('window') or 'the account'}", "signout": f"Sign out: {step.get('window') or 'the account'}",
         "type": f"Type {short(step.get('text', ''))}" + (f" in {short(step['what'])}" if step.get("what") else ""),
     }[k]
 
@@ -158,7 +177,7 @@ def need_window(ctx, label: str) -> Win:
     if win:
         return win
     for step in ctx.run["steps"]:
-        if step["kind"] == "open" and step.get("window") == label:
+        if step["kind"] in {"open", "signin"} and step.get("window") == label:
             ctx.log(f"Opening {label} again")
             return do_open(ctx, step)
     raise StepFailed(f'No step opens a window called "{label}".')
@@ -168,15 +187,49 @@ def bring(ctx, win: Win) -> Win:
     ctx.hold_for_person()
     if not ctx.desk.focus(win.hwnd):
         raise StepFailed(f'I could not bring "{win.title}" to the front.')
+    ctx.desk.fit(win.hwnd)
     return ctx.desk.window(win.hwnd) or win
+
+
+def the_account(ctx, step: dict) -> dict:
+    a = ctx.accounts.get(step.get("account", ""))
+    if a is None:
+        raise StepFailed("That account is no longer on the Accounts page.")
+    return a
+
+
+def do_signin(ctx, step: dict) -> None:
+    """Open the account's page in its own browser profile and make sure the right account is in."""
+    a = the_account(ctx, step)
+    wait = (a.get("ready_at") or 0) - time.time()
+    if wait > 0:
+        ctx.log(f"{a['name']} is used up until about {time.strftime('%H:%M', time.localtime(a['ready_at']))}. I try anyway", "warn")
+    win = do_open(ctx, step)
+    ctx.sleep(1.5)
+    accounts.sign_in(ctx, win, a, ctx.accounts.sharing(a))
+
+
+def do_signout(ctx, step: dict) -> None:
+    a = the_account(ctx, step)
+    label = step.get("window", "")
+    win = need_window(ctx, label) if label else None
+    if win is None:
+        ctx.hold_for_person()
+        win = ctx.desk.open(accounts.address(a), a.get("browser") or ctx.settings["browser"], a.get("profile", ""))
+        ctx.sleep(2)
+    accounts.sign_out(ctx, win, a)
 
 
 def do_open(ctx, step: dict) -> Win:
     ctx.hold_for_person()
-    win = ctx.desk.open(fill(step["what"], ctx.saved), step.get("browser") or ctx.settings["browser"], step.get("profile", ""))
+    if step["kind"] == "signin":
+        a = the_account(ctx, step)
+        win = ctx.desk.open(accounts.address(a), a.get("browser") or ctx.settings["browser"], a.get("profile", ""))
+    else:
+        win = ctx.desk.open(fill(step["what"], ctx.saved), step.get("browser") or ctx.settings["browser"], step.get("profile", ""))
     slot = step.get("slot", "as_is")
     if slot.startswith("auto"):  # all windows with this choice share the screen (or that half) evenly
-        group = [s for s in ctx.run["steps"] if s["kind"] == "open" and s.get("slot") == slot]
+        group = [s for s in ctx.run["steps"] if s["kind"] in {"open", "signin"} and s.get("slot") == slot]
         half = {"auto-left": "@left", "auto-right": "@right"}.get(slot, "")
         slot = f"grid:{next(n for n, s in enumerate(group, 1) if s is step or s == step)}/{len(group)}{half}"
     if slot != "as_is":
@@ -274,8 +327,9 @@ def _left_the_box(ctx, win: Win, question: str) -> bool:
 
 # -------------------------------------------------------------------- waiting for an answer and taking it
 def _site(ctx, label: str) -> str:
-    step = next((s for s in ctx.run["steps"] if s["kind"] == "open" and s.get("window") == label), {})
-    return urlsplit(step.get("what", "")).netloc or label
+    step = next((s for s in ctx.run["steps"] if s["kind"] in {"open", "signin"} and s.get("window") == label), {})
+    a = ctx.accounts.get(step["account"]) if step.get("account") else None
+    return urlsplit(accounts.address(a) if a else step.get("what", "")).netloc or label
 
 
 def usual_time(site: str) -> float:
@@ -326,10 +380,39 @@ def copy_answer(ctx, win: Win, answer: str) -> str:
         ctx.desk.set_clipboard(old or "")
 
 
+def copy_panel(ctx, win: Win, answer: str) -> str:
+    """What the side panel holds (Claude's artifacts, ChatGPT's canvas): the topmost Copy button in the right half that doesn't give the answer itself."""
+    middle = win.x + win.w * 0.5
+    buttons = sorted((c for c in ctx.desk.controls(win.hwnd) if c["enabled"] and is_copy_button(c["name"]) and c["x"] + c["w"] / 2 > middle), key=lambda c: c["y"])[:4]
+    old = ctx.desk.get_clipboard()
+    try:
+        for b in buttons:
+            bring(ctx, win)
+            ctx.desk.set_clipboard("")
+            agent.Hands(ctx).click_at(b["x"] + b["w"] // 2, b["y"] + b["h"] // 2)
+            for _ in range(8):
+                ctx.sleep(0.25)
+                got = (ctx.desk.get_clipboard() or "").replace("\r\n", "\n").strip()
+                if got:
+                    break
+            if got and not same_answer(got, answer):
+                ctx.log("Copied from the side panel")
+                return got
+        return ""
+    finally:
+        ctx.desk.set_clipboard(old or "")
+
+
 def take(ctx, step: dict, win: Win, answer: str) -> None:
     """Save the finished answer: the way the Copy button gives it, else the text read from the page."""
     if not answer.strip():
         raise StepFailed(f"No answer came from {step['window']}.")
+    if step.get("take") == "panel":
+        text = copy_panel(ctx, win, answer)
+        if not text:
+            raise StepFailed("I see no side panel with a Copy button. Open the panel on the page, then press Try again.")
+        ctx.save_text(step.get("save") or step["window"], text)
+        return
     text = copy_answer(ctx, win, answer) or answer
     if step.get("take") == "code":
         code = code_only(text)
@@ -349,23 +432,72 @@ def do_read(ctx, step: dict) -> None:
     site, sent_at = _site(ctx, label), info.get("at") or time.time()
     usual, retried, more = usual_time(site), False, 0
     watch = AnswerWatch(info["before"], info["question"], quiet=ctx.patience(4))
-    end, look_around = time.monotonic() + ctx.patience(420), time.monotonic() + ctx.patience(12)
+    clock = {"end": time.monotonic() + ctx.patience(420), "look": time.monotonic() + ctx.patience(12), "seen": time.monotonic()}
+
+    def poll() -> tuple[str, str]:
+        """Only looks, so another task may use the screen. Comes back when something has to be done: (what, details)."""
+        while True:
+            ctx.check()
+            now = ctx.desk.window(win.hwnd)
+            if now is None:
+                return "closed", ""
+            page, names = ctx.desk.page_text(win.hwnd), ctx.desk.names(win.hwnd)
+            if human_check(now.title, page, names):
+                return "human", ""
+            busy, before = any(is_stop_button(n) for n in names), watch.answer
+            if watch.feed(page, busy, time.monotonic()):
+                limit = limit_message(watch.answer) or (new_limit(info["before"], page) if len(watch.answer) < 300 else "")
+                return ("limit", limit) if limit else ("done", "more" if any(is_continue_button(n) for n in names) else "")
+            if watch.answer != before:
+                clock["seen"] = time.monotonic()
+            if not busy and not watch.answer and (limit := new_limit(info["before"], page)):
+                return "limit", limit
+            if time.monotonic() > clock["end"]:
+                return "late", ""
+            if not busy and not watch.answer and time.monotonic() > clock["look"]:
+                clock["look"] = time.monotonic() + ctx.patience(12)
+                return "look", ""
+            if time.monotonic() - clock["seen"] > ctx.patience(40) and ctx.runner.turns != turn:
+                clock["seen"] = time.monotonic()
+                return "covered", ""  # hidden behind another task's window, a page can fall asleep
+            left = 5 * round((usual - (time.time() - sent_at)) / 5)
+            when = f", usually ready in about {left} seconds" if left > 0 else ", longer than usual" if usual and left < -usual else ""
+            ctx.status(f"{label} is {'writing' if watch.answer else 'thinking'}{when}")
+            ctx.sleep(1.0)
+
     while True:
+        turn = ctx.runner.turns
+        with ctx.away():
+            what, details = poll()
         ctx.check()
         now = ctx.desk.window(win.hwnd)
-        if now is None:
+        if what == "closed" or now is None:
             raise StepFailed(f"{label}'s window was closed.")
-        page, names = ctx.desk.page_text(win.hwnd), ctx.desk.names(win.hwnd)
-        if human_check(now.title, page, names):
+        if what == "human":
             agent.look_for_person(ctx, now)
-            end = time.monotonic() + ctx.patience(420)
-            continue
-        busy = any(is_stop_button(n) for n in names)
-        if watch.feed(page, busy, time.monotonic()):
-            limit = limit_message(watch.answer)
-            if limit:
-                raise StepFailed(f'{label} says: "{limit}" This is the website\'s own limit for your account. Try again later.')
-            if more < 5 and any(is_continue_button(n) for n in names) and _press(ctx, win, is_continue_button):
+            clock["end"] = time.monotonic() + ctx.patience(420)
+        elif what == "limit":
+            raise LimitReached(f'{label} says: "{details}" This is the website\'s own limit for your account.', details, label)
+        elif what == "look":
+            care.clear_popups(ctx, now, step.get("note", ""))
+        elif what == "covered":
+            bring(ctx, win)
+            ctx.sleep(1.5)
+        elif what == "late":
+            ctx.need_person("click", f"{label} is taking very long. When its answer is complete, press Continue and I take what is there.")
+            text = AnswerWatch(info["before"], info["question"])
+            text.feed(ctx.desk.page_text(win.hwnd), False, 0)
+            take(ctx, step, win, text.answer or watch.answer)
+            return
+        else:
+            if ctx.runner.turns != turn:  # another task was in front meanwhile: look again before believing it is finished
+                bring(ctx, win)
+                ctx.sleep(1.5)
+                had, busy = watch.answer, any(is_stop_button(n) for n in ctx.desk.names(win.hwnd))
+                watch.feed(ctx.desk.page_text(win.hwnd), busy, time.monotonic())
+                if busy or watch.answer != had:
+                    continue
+            if details == "more" and more < 5 and _press(ctx, win, is_continue_button):
                 more += 1
                 ctx.log(f"{label} stopped halfway. I pressed Continue")
                 ctx.sleep(2)
@@ -380,19 +512,6 @@ def do_read(ctx, step: dict) -> None:
             _learn_time(site, time.time() - sent_at)
             take(ctx, step, win, watch.answer)
             return
-        if time.monotonic() > end:
-            ctx.need_person("click", f"{label} is taking very long. When its answer is complete, press Continue and I take what is there.")
-            text = AnswerWatch(info["before"], info["question"])
-            text.feed(ctx.desk.page_text(win.hwnd), False, 0)
-            take(ctx, step, win, text.answer or watch.answer)
-            return
-        left = 5 * round((usual - (time.time() - sent_at)) / 5)
-        when = f", usually ready in about {left} seconds" if left > 0 else ", longer than usual" if usual and left < -usual else ""
-        ctx.status(f"{label} is {'writing' if watch.answer else 'thinking'}{when}")
-        if not busy and not watch.answer and time.monotonic() > look_around:
-            look_around = time.monotonic() + ctx.patience(12)
-            care.clear_popups(ctx, now, step.get("note", ""))
-        ctx.sleep(1.0)
 
 
 # -------------------------------------------------------------------- a button by its name
@@ -453,12 +572,114 @@ def do_type(ctx, step: dict, win: Win) -> None:
         raise StepFailed("I typed the text and pressed Enter, but nothing changed on the screen.")
 
 
+def _quietly(ctx, win: Win, b: dict) -> bool:
+    """The person is using the mouse: press through Windows instead. Counts only when the window really changed."""
+    before = agent.page_mark(ctx, win.hwnd)
+    if not ctx.desk.press_quietly(b):
+        return False
+    for _ in range(4):
+        ctx.sleep(0.4)
+        if ctx.desk.window(win.hwnd) is None or agent.page_mark(ctx, win.hwnd) != before:
+            ctx.log(f"Pressed {b['name'].strip()[:60]} without your mouse")
+            return True
+    return False
+
+
+# -------------------------------------------------------------------- files
+def results_dir() -> Path:
+    folder = user_folder("Documents") / "Nyenz Automation Agent"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def do_attach(ctx, step: dict, win: Win) -> None:
+    """Files go into a chat by pasting them, as after Copy in Explorer. No file window to steer, so it works on every site that takes a paste."""
+    files = [Path(p.strip().strip('"')) for p in fill(step["what"], ctx.saved).splitlines() if p.strip()]
+    gone = next((f for f in files if not f.is_file()), None)
+    if gone or not files:
+        raise StepFailed(f'I can\'t find the file "{gone}".')
+    win = bring(ctx, win)
+    box = chat_box_or_person(ctx, win)
+    win = bring(ctx, win)
+    hands = agent.Hands(ctx)
+    if box:
+        hands.click_at(*box.centre)
+    agent.no_password(ctx)
+    before = _all_words(ctx, win)
+    old = ctx.desk.get_clipboard()
+    ctx.desk.set_clipboard_files([str(f) for f in files])
+    try:
+        ctx.commit()
+        hands.keys("ctrl+v")
+        end = time.monotonic() + ctx.patience(40)
+        while time.monotonic() < end:
+            ctx.sleep(0.6)
+            now = _all_words(ctx, win)
+            if all(now.count(_squash(f.stem)[:18]) > before.count(_squash(f.stem)[:18]) for f in files):
+                ctx.sleep(2)
+                return
+    finally:
+        ctx.desk.set_clipboard(old or "")
+    raise StepFailed(f"I pasted {files[0].name}, but I don't see it on the page. If it is there, press I did it. If not, attach it yourself.")
+
+
+def _all_words(ctx, win: Win) -> str:
+    return _squash(ctx.desk.page_text(win.hwnd) + " " + " ".join(ctx.desk.names(win.hwnd)))
+
+
+def do_tofile(ctx, step: dict) -> None:
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", step.get("what") or "Answer")
+    name = " ".join(name.split()).strip(" .") or "Answer"
+    stem, dot, end = name.rpartition(".")
+    if not dot or not re.fullmatch(r"\w{1,8}", end):
+        stem, end = name, "txt"
+    if f".{end.lower()}" in {".exe", ".bat", ".cmd", ".ps1", ".vbs", ".msi", ".scr", ".com", ".lnk", ".reg", ".hta", ".wsf"}:
+        raise StepFailed("For safety I don't make files that can run by themselves. Use another ending, such as .txt or .html.")
+    path, n = results_dir() / f"{stem}.{end}", 2
+    while path.exists():  # an older file is never written over
+        path, n = results_dir() / f"{stem} ({n}).{end}", n + 1
+    path.write_text(fill(step["text"], ctx.saved), encoding="utf-8")
+    ctx.save_text(step.get("save") or stem, str(path), show=False)
+    ctx.log(f"Saved as {path}", "good")
+
+
+def downloads() -> dict[Path, int]:
+    """The finished files in the Downloads folder and their sizes."""
+    out = {}
+    for p in user_folder("Downloads").glob("*"):
+        try:
+            if p.is_file() and p.suffix.lower() not in {".crdownload", ".part", ".tmp"}:
+                out[p] = p.stat().st_size
+        except OSError:
+            continue  # renamed at this very moment
+    return out
+
+
+def do_download(ctx, step: dict, win: Win) -> None:
+    before = set(downloads())
+    do_button(ctx, step, win)
+    end, sizes = time.monotonic() + ctx.patience(300), {}
+    while time.monotonic() < end:
+        now = {p: size for p, size in downloads().items() if p not in before}
+        if now and now == sizes:
+            path = max(now, key=lambda p: p.stat().st_mtime)
+            ctx.save_text(step.get("save") or "Download", str(path), show=False)
+            ctx.log(f"Downloaded {path.name}", "good")
+            return
+        sizes = now
+        ctx.status("Waiting for the download")
+        ctx.sleep(1)
+    raise StepFailed("No new file came into your Downloads folder.")
+
+
 def do_button(ctx, step: dict, win: Win) -> None:
     end = time.monotonic() + ctx.patience(4 if step.get("optional") else 15)
     while True:
         last = step.get("pick") == "last"
         b = find_button(ctx.desk.controls(win.hwnd), step["what"], last)
         if b:
+            if ctx.settings["quiet"] and ctx.person_here() and _quietly(ctx, win, b):
+                return
             win = bring(ctx, win)
             b = find_button(ctx.desk.controls(win.hwnd), step["what"], last) or b  # it can move when the window comes forward
             agent.Hands(ctx).click_at(b["x"] + b["w"] // 2, b["y"] + b["h"] // 2)
@@ -486,6 +707,10 @@ def do(ctx, step: dict) -> None:
             win = do_open(ctx, step)
             ctx.sleep(1.0)
             agent.look_for_person(ctx, ctx.desk.window(win.hwnd))
+        elif kind == "signin":
+            do_signin(ctx, step)
+        elif kind == "signout":
+            do_signout(ctx, step)
         elif kind == "send":
             do_send(ctx, step)
         elif kind == "read":
@@ -507,6 +732,12 @@ def do(ctx, step: dict) -> None:
             if not got.strip():
                 raise StepFailed("Nothing was copied yet.")
             ctx.save_text(step.get("save") or "Copied", got)
+        elif kind == "attach":
+            do_attach(ctx, step, need_window(ctx, step.get("window", "")))
+        elif kind == "tofile":
+            do_tofile(ctx, step)
+        elif kind == "download":
+            do_download(ctx, step, need_window(ctx, step.get("window", "")))
         elif kind == "button":
             win = need_window(ctx, step.get("window", ""))
             agent.look_for_person(ctx, win)
@@ -546,9 +777,10 @@ def do(ctx, step: dict) -> None:
                 ctx.save_text(step.get("save") or "Copied", got.replace("\r\n", "\n"))
         elif kind == "wait":
             end = time.monotonic() + step["seconds"]
-            while (left := end - time.monotonic()) > 0:
-                ctx.status(f"Waiting, {int(left) + 1} seconds left")
-                ctx.sleep(min(1.0, left))
+            with ctx.away():
+                while (left := end - time.monotonic()) > 0:
+                    ctx.status(f"Waiting, {int(left) + 1} seconds left")
+                    ctx.sleep(min(1.0, left))
         elif kind == "me":
             ctx.need_person("me", step["message"])
         elif kind == "do":
@@ -562,7 +794,7 @@ def by_person(ctx, step: dict) -> None:
     """The person did this step. Keep what the next steps need from it."""
     label = step.get("window", "")
     front = agent.front_window(ctx)
-    if step["kind"] == "open" and label and front:
+    if step["kind"] in {"open", "signin"} and label and front:
         ctx.windows[label] = front.hwnd
     elif step["kind"] == "send":
         ctx.run["sent"] = {**ctx.run.get("sent", {}), label: {"before": "", "question": fill(step["text"], ctx.saved), "at": time.time()}}
@@ -571,6 +803,11 @@ def by_person(ctx, step: dict) -> None:
         if not got:
             raise StepFailed("There is nothing copied yet. Select the text, press Ctrl+C, then press I did it.")
         ctx.save_text(step.get("save") or label or "Copied", got)
+    elif step["kind"] == "download":
+        fresh = [p for p in downloads() if time.time() - p.stat().st_mtime < 1800]
+        if not fresh:
+            raise StepFailed("I see no new file in your Downloads folder.")
+        ctx.save_text(step.get("save") or "Download", str(max(fresh, key=lambda p: p.stat().st_mtime)), show=False)
 
 
 __all__ = ["StepFailed", "StopRun", "chat_steps", "by_person", "clean", "describe", "do"]

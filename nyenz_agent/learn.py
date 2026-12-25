@@ -52,6 +52,10 @@ class Recorder:
         self._monitor: UserInputMonitor | None = None
         self._thread: threading.Thread | None = None
 
+    def know(self, windows: dict[int, str]) -> None:
+        """Windows that the task has open already, by their names in it."""
+        self._labels.update(windows)
+
     # ------------------------------------------------------------ on and off
     def start(self) -> Recorder:
         self._monitor = UserInputMonitor(KillSwitch(), on_user_input=self._heard).start()

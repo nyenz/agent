@@ -59,6 +59,21 @@ class FakeDesktop:
         self.front = page.win.hwnd
         return page.win
 
+    def fit(self, hwnd):
+        pass
+
+    def page_box(self, _hwnd):
+        return None
+
+    def press_quietly(self, control):
+        page = next(p for p in self.pages.values() if any(x[0] == control["name"] for x in p.extras))
+        self.quiet_presses = [*getattr(self, "quiet_presses", []), control["name"]]
+        next(x[3] for x in page.extras if x[0] == control["name"])()
+        return True
+
+    def set_clipboard_files(self, paths):
+        self.clip = "\n".join("FILE " + p.replace("\\", "/").split("/")[-1] for p in paths)
+
     # the person showing a job
     hit = None
     box = None
@@ -88,7 +103,7 @@ class FakeDesktop:
     def window(self, hwnd):
         page = self.pages.get(hwnd)
         if page:
-            page.win.title = "Just a moment..." if page.check else f"{page.target} - Brave"
+            page.win.title = "Just a moment..." if page.check else getattr(page, "title", "") or f"{page.target} - Brave"
         return page.win if page else None
 
     def foreground(self):
@@ -118,7 +133,7 @@ class FakeDesktop:
         if page.check:
             return "Verify you are human by completing the action below."
         if page.signed_out:
-            return "Welcome back\nLog in\nSign up"
+            return getattr(page, "words", "") or "Welcome back\nLog in\nSign up"
         return "\n".join([*page.lines, page.draft, "Chats can make mistakes."])
 
     def boxes(self, hwnd):

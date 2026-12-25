@@ -15,7 +15,7 @@ import time
 import webbrowser
 from pathlib import Path
 
-from . import APP_NAME, __version__, keys, learn, speedtest, updater
+from . import APP_NAME, __version__, accounts, keys, laptop, learn, speedtest, updater
 from . import steps as steps_mod
 from .brains import ONLINE, BrainError, Brains
 from .desktop import autostart
@@ -50,10 +50,14 @@ class Api:
         self._engine = LocalAI(self._settings)
         self._brains = Brains(self._settings, self._engine)
         self._notify = notify or (lambda _t, _m: None)
+        self._speed = speed
         self._runner = Runner(desk, self._brains, self._settings, self._notify, watch_input, speed)
         self._tasks = Folder("tasks")
         self._tasks.empty_old()
         self._recorder: learn.Recorder | None = None
+        self._laptop = laptop.Laptop()
+        self._news: list[dict] = []  # accounts that became ready, for the window
+        threading.Thread(target=self._timer_loop, name="timers", daemon=True).start()
         self._scan = desk.browsers  # the browsers and profiles on this computer
         self._test: dict | None = None
         self._update: dict = {"state": "", "version": "", "notes": "", "percent": 0, "error": ""}
@@ -94,8 +98,9 @@ class Api:
         with r.lock:
             runs = sorted(r.items.values(), key=lambda i: i["created"], reverse=True)[:200]
             rows = [{k: run.get(k) for k in
-                     ("id", "name", "status", "at", "now", "error", "ask", "created", "ended", "source", "step_since", "learned")} 
-                    | {"total": len(run["steps"]), "can_learn": bool(run.get("way")) and len(run["steps"]) == 1 and run["status"] == "done"}
+                     ("id", "name", "status", "at", "now", "error", "ask", "created", "ended", "source", "step_since", "learned", "wake_at")} 
+                    | {"total": len(run["steps"]), "can_keep": self._can_keep(run),
+                       "can_learn": bool(run.get("way")) and len(run["steps"]) == 1 and run["status"] == "done"}
                     for run in runs]
             rows = copy.deepcopy(rows)
         test = {k: v for k, v in self._test.items() if k != "stop"} if self._test else None
@@ -104,6 +109,7 @@ class Api:
                 "online": [{"id": k, "name": v["name"], "company": v["company"], "has_key": bool(keys.load(k)),
                             "resting": max(0, round(self._brains.online[k].resting_until - time.time()))} for k, v in ONLINE.items()],
                 "brain": self._brain_line(), "warning": r.input_warning, "went_back": self._went_back, "desk": self._desk() if with_desk else r._desk_seen[1],
+                "accounts": r.accounts.all(), "news": self._news[-5:], "full": self._full_note(),
                 "recording": {"steps": [steps_mod.describe(s) for s in self._recorder.steps]} if self._recorder else None,
                 "old_results": bool(old_results_dir())}
 
@@ -151,12 +157,12 @@ class Api:
             raise ValueError("Write what I should do first.")
         known = learn.known_task(text, self._tasks.all())
         if known:  # shown or learned before: no thinking needed
-            return {"id": self._runner.add(known["name"], known["steps"], "saved"), "known": known["name"]}
+            return {"id": self._runner.add(known["name"], known["steps"], f"task:{known['id']}"), "known": known["name"]}
         return {"id": self._runner.add(text.splitlines()[0][:80], [{"kind": "do", "text": text}], "task")}
 
     @call
-    def start_steps(self, name, steps):
-        return {"id": self._runner.add(str(name or "Task"), steps, "saved")}
+    def start_steps(self, name, steps, task_id=""):
+        return {"id": self._runner.add(str(name or "Task"), steps, f"task:{task_id}" if task_id else "saved")}
 
     @call
     def start_chats(self, plan):
@@ -192,6 +198,94 @@ class Api:
     @call
     def restore_run(self, run_id):
         self._runner.restore(run_id)
+
+    # ------------------------------------------------------------ accounts and their timers
+    def _full_note(self) -> str:
+        """Why it may be slow right now. '' when the laptop has room."""
+        used = self._laptop.memory_percent()
+        return f"the memory is {round(used / 2) * 2}% full, so it is slow" if used >= 90 else ""
+
+    @call
+    def save_account(self, item):
+        return {"account": self._changed(self._runner.accounts.save(item))}
+
+    @call
+    def delete_account(self, account_id):
+        self._runner.accounts.folder.delete(account_id)
+        self._runner.bump()
+
+    @call
+    def restore_account(self, account_id):
+        self._runner.accounts.folder.restore(account_id)
+        self._runner.bump()
+
+    @call
+    def set_timer(self, account_id, minutes=0, words=""):
+        """When this account is ready again: after so many minutes, or as the site says it ('resets 3 PM'). 0: ready now."""
+        when = 0.0
+        if words:
+            when = accounts.reset_time(str(words)) or accounts.reset_time(f"until {words}") or 0.0
+            if not when:
+                raise ValueError("I don't understand that time. Examples: 3:40 PM, Monday 9 AM, in 2 hours")
+        elif minutes:
+            when = time.time() + max(1, min(60 * 24 * 40, int(minutes))) * 60
+        return {"account": self._changed(self._runner.accounts.set_timer(account_id, when))}
+
+    def _changed(self, item: dict) -> dict:
+        self._runner.bump()
+        return item
+
+    @call
+    def start_account(self, account_id, what):
+        """Try an account from its card: 'signin' or 'signout'."""
+        a = self._runner.accounts.get(account_id)
+        if a is None or what not in {"signin", "signout"}:
+            raise ValueError("That account is no longer in the list.")
+        step = {"kind": what, "account": a["id"]} | ({"window": a["name"]} if what == "signin" else {})
+        return {"id": self._runner.add(f"{'Sign in' if what == 'signin' else 'Sign out'}: {a['name']}", [step], "account")}
+
+    @call
+    def wake_now(self, run_id):
+        self._runner.wake_now(run_id)
+
+    def _timer_loop(self) -> None:
+        first = True
+        while True:
+            try:
+                ready = self._runner.accounts.became_ready()
+                if ready:
+                    names = " and ".join([", ".join(a["name"] for a in ready[:-1]), ready[-1]["name"]] if len(ready) > 1 else [ready[0]["name"]])
+                    text = f"{names} became ready while you were away." if first else f"{names} should be ready again."
+                    self._news.append({"t": time.time(), "text": text, "ids": [a["id"] for a in ready]})
+                    self._notify("Ready again", text)
+                    self._runner.bump()
+            except Exception:
+                log.exception("The account timers could not be read")
+            first = False
+            time.sleep(20 if self._speed == 1.0 else 0.3)
+
+    # ------------------------------------------------------------ the laptop
+    @call
+    def laptop(self):
+        return self._laptop.look()
+
+    @call
+    def space(self):
+        return {"parts": laptop.space()}
+
+    @call
+    def clean_space(self, part):
+        """Only what can be missed: the log, or the finished tasks (they stay in the bin for 90 days)."""
+        if part == "logs":
+            for path in log_path().parent.glob("agent.log.*"):
+                path.unlink(missing_ok=True)
+            if log_path().is_file():
+                os.truncate(log_path(), 0)
+        elif part == "data":
+            for run in [r for r in list(self._runner.items.values()) if r["status"] not in OPEN]:
+                self._runner.delete(run["id"])
+        else:
+            raise ValueError("That can't be cleaned from here.")
 
     # ------------------------------------------------------------ learning a job
     @call
@@ -239,6 +333,40 @@ class Api:
         run["learned"] = True
         self._runner.save(run)
         return {"task": saved}
+
+    @staticmethod
+    def _can_keep(run: dict) -> bool:
+        return bool(run.get("mine")) and not run.get("kept_mine") and run["status"] == "done" and str(run.get("source", "")).startswith("task:")
+
+    @call
+    def keep_mine(self, run_id):
+        """The person did a step by hand. Next time the task does it the same way."""
+        run = self._runner._get(run_id)
+        if not self._can_keep(run):
+            raise ValueError("There is nothing to remember from this task.")
+        plain = lambda s: {k: v for k, v in s.items() if k not in ("who", "after")}  # noqa: E731
+        item = self._tasks.get(run["source"].removeprefix("task:"))
+        if item is None:
+            raise ValueError("That saved task was deleted.")
+        for m in run["mine"]:
+            at = next((i for i, s in enumerate(item["steps"]) if plain(s) == plain(m["instead"])), None)
+            if at is not None:
+                item["steps"][at : at + 1] = m["steps"]
+        item["steps"] = steps_mod.clean(item["steps"])
+        saved = self._tasks.save(item)
+        run["kept_mine"] = True
+        self._runner.save(run)
+        return {"task": saved}
+
+    @call
+    def choose_file(self):
+        if self._window is None:
+            return {"paths": ""}
+        import webview
+
+        kind = getattr(webview, "FileDialog", None)
+        chosen = self._window.create_file_dialog(kind.OPEN if kind else webview.OPEN_DIALOG, allow_multiple=True)
+        return {"paths": "\n".join(chosen or [])}
 
     # ------------------------------------------------------------ saved tasks
     @call
@@ -316,7 +444,7 @@ class Api:
 
     @call
     def open_folder(self, which):
-        target = {"log": log_path(), "data": data_dir(), "old": old_results_dir()}.get(which)
+        target = {"log": log_path(), "data": data_dir(), "old": old_results_dir(), "files": steps_mod.results_dir()}.get(which)
         if target is None or not target.exists():
             raise ValueError("There is nothing there yet.")
         if sys.platform == "win32":

@@ -324,3 +324,41 @@ def test_places_on_the_screen():
     assert slot_rect("bottom-right", area) == (600, 450, 600, 450) and slot_rect("third-2", area) == (400, 0, 400, 900)
     half = [slot_rect(f"grid:{n}/5@right", area) for n in range(1, 6)]
     assert half[0] == (600, 0, 300, 300) and half[4] == (600, 600, 600, 300), "five in one half, nothing left empty"
+
+
+def test_reset_times_are_read():
+    import datetime as dt
+
+    from nyenz_agent.accounts import reset_time
+
+    now = dt.datetime(2026, 12, 25, 10, 41).timestamp()
+    told = lambda t: (lambda r: r and dt.datetime.fromtimestamp(r).strftime("%d %H:%M"))(reset_time(t, now))  # noqa: E731
+    for text, wanted in {
+        "5-hour limit reached - resets 3 PM": "25 15:00", "You've reached your weekly limit. It resets Monday at 9:00 AM.": "28 09:00",
+        "You have reached your message limit until 4 PM.": "25 16:00", "Please try again after 5:32 PM.": "25 17:32", "Try again in 2 hours 15 minutes": "25 12:56",
+        "limit reached \u2219 resets 1am": "26 01:00", "resets Dec 28 at 1 PM": "28 13:00", "resets 14:30": "25 14:30", "It resets tomorrow at 7 AM": "26 07:00",
+        "Please try again later.": None, "You used 3 of 10": None,
+    }.items():
+        assert told(text) == wanted, text
+
+
+def test_limit_notices_are_seen():
+    from nyenz_agent.reading import new_limit
+
+    for text in ("5-hour limit reached - resets 3 PM", "You've reached your weekly limit. It resets Monday.", "You've reached our limit of messages."):
+        assert limit_message(text) == text
+    assert new_limit("old\nMessage limit reached", "old\nMessage limit reached\nhello") == ""
+
+
+def test_the_laptop_in_plain_words():
+    import psutil
+
+    from nyenz_agent.laptop import Laptop, friendly, space, verdict
+
+    now = Laptop().look()
+    assert 0 <= now["memory"] <= 100 and now["programs"] and now["word"] and any(g["mine"] for g in Laptop().look()["programs"]) in (True, False)
+    assert now["memory_total"] == psutil.virtual_memory().total
+    full = {"cpu": 10, "memory": 95, "graphics": 3, "disk_free": 9e10, "programs": [{"name": "Brave", "cpu": 5, "memory": 6.1e9}]}
+    assert verdict(full)["tone"] == "bad" and "Brave takes the most, 6.1 GB" in verdict(full)["why"]
+    assert friendly("svchost.exe") == "Windows itself" and friendly("brave.exe") == "Brave" and friendly("Blender.exe") == "Blender"
+    assert {p["id"] for p in space()} == {"app", "models", "data", "logs"}

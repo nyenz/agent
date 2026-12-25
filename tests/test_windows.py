@@ -186,6 +186,77 @@ def test_a_job_shown_once_is_done_again(runner, desk, site):
     assert sum(w.title.lower().startswith("results fern") for w in desk.windows()) == 2, "the person's window and the agent's own"
 
 
+def test_signing_in_and_changing_accounts_on_a_real_page(runner, desk, site):
+    """A test site with a corner menu, a Google button and Google's list, in real Edge."""
+    one, two = (runner.accounts.save({"name": n, "site": "other", "url": f"{site}/login.html", "email": e, "browser": "edge"})
+                for n, e in (("First", "first@example.com"), ("Second", "second@example.com")))
+    run = finish(runner, runner.add("accounts", [{"kind": "signin", "account": one["id"], "window": "A"}, {"kind": "signin", "account": two["id"], "window": "A"}]))
+    log = [x["text"] for x in run["log"]]
+    assert "First is signed in" in log and "Signed out of First" in log and "Second is signed in" in log, log
+    win = desk.foreground()
+    assert "Hello second" in desk.page_text(win.hwnd)
+    picture("accounts")
+
+
+def test_files_the_side_panel_and_a_download(runner, desk, site, home, monkeypatch):
+    from nyenz_agent import steps
+
+    monkeypatch.setattr(steps, "user_folder", lambda name: home if name == "Documents" else Path.home() / "Downloads")
+    given = home / "farm plan.txt"
+    given.parent.mkdir(parents=True, exist_ok=True)
+    given.write_text("azolla pond")
+    desk.set_clipboard("the person's own text")
+    run = finish(runner, runner.add("files", [
+        {"kind": "open", "what": f"{site}/chat.html?name=Files&copy=1&panel=1", "browser": "edge", "window": "F"}, {"kind": "attach", "what": str(given), "window": "F"},
+        {"kind": "send", "text": "make a page", "window": "F"}, {"kind": "read", "window": "F", "take": "panel", "save": "Page"},
+        {"kind": "download", "what": "Download file", "window": "F", "save": "Table"}, {"kind": "tofile", "what": "page.html", "text": "{{Page}}"}]))
+    win = desk.foreground()
+    assert "farm plan.txt, 11 bytes" in desk.page_text(win.hwnd), "the file itself arrived, not only its name"
+    assert run["saved"]["Page"] == "<html>the artifact</html>" and Path(run["saved"]["Table"]).read_text() == "one,two"
+    assert (home / "Nyenz Automation Agent" / "page.html").read_text() == "<html>the artifact</html>"
+    assert desk.get_clipboard() == "the person's own text"
+
+
+def test_two_tasks_share_the_screen(runner, desk, site):
+    """The second task types in Notepad while the first waits for its chat. Both windows cover each other."""
+    from nyenz_agent import steps
+
+    first = runner.add("waits", steps.chat_steps({"mode": "same", "question": "slow please", "chats": [
+        {"name": "Slow", "url": f"{site}/chat.html?name=Slow&slow=1", "browser": "edge"}]}))
+    second = runner.add("meanwhile", [{"kind": "open", "what": f"{site}/shop.html", "browser": "edge", "window": "Shop", "slot": "full"},
+                                      {"kind": "type", "what": "Search products", "text": "fern", "window": "Shop"},
+                                      {"kind": "button", "what": "Search", "window": "Shop"}])
+    wait_for(lambda: runner.items[second]["status"] not in {"queued", "running"}, 90)
+    assert runner.items[second]["status"] == "done", [x["text"] for x in runner.items[second]["log"]]
+    assert runner.items[first]["status"] == "running", "the first one was still waiting"
+    run = finish(runner, first)
+    assert "The first word was slow. This answer arrives slowly, word by word." in run["saved"]["Slow"]
+    print([x["text"] for x in run["log"]])
+
+
+def test_a_button_is_pressed_without_the_mouse(runner, desk, site):
+    run_id = runner.add("quiet", [{"kind": "open", "what": f"{site}/shop.html", "browser": "edge", "window": "Shop"}, {"kind": "wait", "seconds": 3},
+                                  {"kind": "button", "what": "Cart", "window": "Shop"}])
+    wait_for(lambda: runner.items[run_id]["at"] == 1, 60)
+    runner.person_idle = lambda: 0.0  # the person keeps using the mouse
+    where = desk.pointer()
+    run = finish(runner, run_id)
+    assert desk.pointer() == where and any("without your mouse" in x["text"] for x in run["log"]), [x["text"] for x in run["log"]]
+    assert any("The cart is open" in desk.page_text(w.hwnd) for w in desk.windows() if w.title.startswith("Test shop"))
+
+
+def test_the_laptop_is_read(desk):
+    from nyenz_agent.laptop import Laptop, space
+
+    lap = Laptop()
+    lap.look()
+    time.sleep(1)
+    started = time.monotonic()
+    now = lap.look()
+    print(round(time.monotonic() - started, 2), "s", {k: v for k, v in now.items() if k != "programs"}, now["programs"][:5], space())
+    assert any(g["name"] == "Microsoft Edge" for g in now["programs"]) and time.monotonic() - started < 2
+
+
 def test_browser_opens_without_an_address_and_profiles_are_read(runner, desk):
     edge = next(b for b in desk.browsers() if b["id"] == "edge")
     print(edge)

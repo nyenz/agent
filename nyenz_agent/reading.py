@@ -19,7 +19,7 @@ _CHECK_WIDGET = re.compile(
 _SIGN_IN = re.compile(r"\b(log ?in|sign ?in|continue with google|create (?:an )?account|enter your password)\b", re.I)
 _LIMIT = re.compile(
     r"(?:reached|hit|exceeded) (?:your|the) [\w\s'-]{0,40}limit|too many requests|limit (?:will )?resets? (?:at|in)|out of (?:free )?messages"
-    r"|usage limit reached|message limit reached",
+    r"|(?:usage|message|session|weekly|daily|\d+[- ]?hour) limit (?:reached|resets)|(?:reached|hit) (?:our|your) limit",
     re.I,
 )
 CHECK_PAGE_CHARS = 1500  # a real check page is short; a long conversation may simply mention these words
@@ -46,6 +46,15 @@ def limit_message(answer: str) -> str:
     for line in answer.splitlines():
         if _LIMIT.search(line):
             return line.strip()[:200]
+    return ""
+
+
+def new_limit(before: str, now: str) -> str:
+    """A limit notice that came up anywhere on the page since the question was sent. '' when there is none."""
+    old = set(_lines(before))
+    for line in _lines(now)[-40:]:
+        if line not in old and len(line) < 300 and _LIMIT.search(line):
+            return line[:200]
     return ""
 
 

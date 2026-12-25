@@ -123,7 +123,7 @@ def test_signed_out_page_calls_the_person(make):
 
 def test_site_limit_is_told_in_plain_words(make):
     desk = FakeDesktop()
-    desk.on_open = lambda p: setattr(p, "answer", lambda _q: "You've reached your free message limit. Try again at 5 PM.")
+    desk.on_open = lambda p: setattr(p, "answer", lambda _q: "You've reached your free message limit. Try again later.")
     r = make(desk)
     assert "website's own limit" in stuck(r, r.add("ask", steps.chat_steps(plan("same", 1))))
 
@@ -592,3 +592,273 @@ def test_a_kept_risky_press_still_asks(make):
     r.reply(again, "no")
     finish(r, again)
     assert page.clicked == ["Delete account"]
+
+
+# ---------------------------------------------------------------- accounts
+def login_site(desk, signed=""):
+    """A pretend chat site with an account menu, a Google button and Google's list of accounts."""
+    state = {"who": signed}
+
+    def draw(p, step=""):
+        p.title, p.words, p.extras = "", "", []
+        p.signed_out = not state["who"]
+        if step == "google":
+            p.title, p.words = "Sign in - Google Accounts", "Choose an account\nto continue to the site"
+            p.extras = [(f"{a} {a}@gmail.com", 40, 100 + 60 * i, lambda a=a: (state.update(who=a), draw(p))) for i, a in enumerate(("main", "small"))]
+        elif not state["who"]:
+            p.extras = [("Continue with Google", 40, 200, lambda: draw(p, "google"))]
+        else:
+            p.extras = [("NK", 20, 700, lambda: p.extras.append(("Log out", 20, 640, lambda: (state.update(who=""), draw(p)))))]
+    desk.on_open = draw
+    return state
+
+
+def account(r, name, email="", profile="Default", site="chatgpt", **more):
+    return r.accounts.save({"name": name, "site": site, "email": email, "browser": "brave", "profile": profile, **more})
+
+
+def test_an_account_with_its_own_profile_needs_no_signing_in(make):
+    desk = FakeDesktop()
+    login_site(desk, "main")
+    r = make(desk)
+    a = account(r, "GPT Main", "main@gmail.com")
+    finish(r, r.add("x", [{"kind": "signin", "account": a["id"], "window": "GPT"}]))
+    assert desk.pages[1].clicked == [] and desk.opened == [("https://chatgpt.com/", "brave", "Default")]
+    assert r.accounts.all()[0]["signed_in"]
+
+
+def test_accounts_that_share_a_profile_are_changed(make):
+    desk = FakeDesktop()
+    state = login_site(desk, "main")
+    r = make(desk)
+    main, small = account(r, "GPT Main", "main@gmail.com"), account(r, "GPT Small", "small@gmail.com")
+    steps_ = [{"kind": "signin", "account": small["id"], "window": "GPT"}, {"kind": "send", "window": "GPT", "text": "hi"}, {"kind": "read", "window": "GPT"},
+              {"kind": "signout", "account": small["id"], "window": "GPT"}]
+    run = finish(r, r.add("x", steps_))
+    assert desk.pages[1].clicked == ["NK", "Log out", "Continue with Google", "small small@gmail.com", "NK", "Log out"]
+    assert run["saved"]["GPT"].startswith("Answer 1") and state["who"] == ""
+    assert not any(a["signed_in"] for a in r.accounts.all()) and main["id"] != small["id"]
+
+
+def test_googles_own_questions_are_the_persons(make):
+    desk = FakeDesktop()
+    state = login_site(desk)
+    r = make(desk)
+    a = account(r, "GPT", "stranger@gmail.com")
+    run_id = r.add("x", [{"kind": "signin", "account": a["id"], "window": "GPT"}])
+    wait_for(lambda: r.items[run_id]["status"] == "needs_you")
+    assert "stranger@gmail.com in Google's list" in r.items[run_id]["ask"]["message"]
+    page = desk.pages[1]
+    page.words = "Enter your password"
+    state["who"] = "stranger"
+    page.title, page.extras, page.signed_out = "", [], False
+    finish(r, run_id)
+
+
+def test_gemini_switches_and_never_signs_out(make):
+    desk = FakeDesktop()
+    r = make(desk)
+    a = account(r, "Gem", "me@gmail.com", site="gemini")
+    desk.on_open = lambda p: setattr(p, "extras", [("Google Account: David (me@gmail.com)", 900, 10, lambda: None)])
+    finish(r, r.add("x", [{"kind": "signin", "account": a["id"], "window": "G"}, {"kind": "signout", "account": a["id"], "window": "G"}]))
+    assert desk.opened[0][0] == "https://gemini.google.com/app?authuser=me@gmail.com" and desk.pages[1].clicked == []
+
+
+def test_a_used_up_account_waits_until_its_time_and_goes_on(make):
+    import time
+
+    desk = FakeDesktop()
+
+    def opened(p):
+        if len(desk.pages) == 1:
+            real, seen = p.answer, []
+            p.answer = lambda q: (seen.append(q), real(q) if len(seen) > 1 else "5-hour limit reached - resets in 2 hours")[1]
+    desk.on_open = opened
+    r = make(desk)
+    a = account(r, "GPT Main")
+    chats = plan("same", 2)
+    chats["chats"][0] = {"name": "C1", "account": a["id"], "url": "https://chatgpt.com/"}
+    run_id = r.add("ask", steps.chat_steps(chats))
+    wait_for(lambda: r.items[run_id]["status"] == "sleeping")
+    run = r.items[run_id]
+    assert run["saved"]["C2"].startswith("Answer 1"), "the other chat is finished first"
+    kept = r.accounts.get(a["id"])
+    assert abs(kept["ready_at"] - time.time() - 7200) < 60 and not kept["ready_about"] and "goes on by itself" in " ".join(r.told)
+    finish(r, r.add("other", [{"kind": "wait", "seconds": 1}]))
+    r.wake_now(run_id)
+    run = finish(r, run_id)
+    assert run["saved"]["C1"].startswith("Answer 2") and desk.pages[1].asked == ["What is azolla?"] * 2
+
+
+def test_timers_tell_once_and_are_right_after_a_restart(make):
+    import time
+
+    r = make(FakeDesktop())
+    a = account(r, "Claude Free", site="claude")
+    r.accounts.used_up(a["id"], "You've reached your limit. Resets in 1 hour")
+    r.accounts.used_up(a["id"], "You have hit your limit")
+    guess = r.accounts.get(a["id"])
+    assert guess["ready_about"] and abs(guess["ready_at"] - time.time() - 3600) < 5, "without a time, the last wait is the guess"
+    assert r.accounts.became_ready() == []
+    r.accounts.set_timer(a["id"], time.time() - 5)
+    from nyenz_agent.accounts import Accounts
+
+    assert [x["name"] for x in Accounts().became_ready()] == ["Claude Free"] and Accounts().became_ready() == []
+
+
+def test_accounts_are_checked():
+    from nyenz_agent.accounts import clean
+
+    for bad in ({"site": "x", "name": "a"}, {"site": "claude", "name": ""}, {"site": "gemini", "name": "g"}, {"site": "claude", "name": "c", "email": "nyenz"}, {"site": "other", "name": "o"}):  # noqa: E501
+        with pytest.raises(ValueError):
+            clean(bad)
+    assert clean({"site": "claude", "name": " c ", "password": "x"}) == {"site": "claude", "name": "c", "plan": "free", "email": ""}
+
+
+# ------------------------------------------------------------------ side by side, files, the side panel, learning from the person
+def test_another_task_works_while_one_waits_for_an_answer(make):
+    desk = FakeDesktop()
+    r = make(desk)
+    desk.on_open = lambda p: setattr(p, "answer", lambda q: f"slow words about {q}") if "c1" in p.target else None
+    slow = r.add("slow", steps.chat_steps(plan("same", 1)))
+    wait_for(lambda: 1 in desk.pages and desk.pages[1].asked)
+    desk.pages[1].ready_at = 1e18  # still thinking
+    other = r.add("other", [{"kind": "open", "what": "Notepad", "window": "N"}, {"kind": "type", "text": "milk", "window": "N"}])
+    wait_for(lambda: r.items[other]["status"] == "done")
+    assert r.items[slow]["status"] == "running" and desk.pages[2].draft == "milk"
+    desk.pages[1].ready_at = 0
+    run = finish(r, slow)
+    assert run["saved"]["C1"] == "slow words about What is azolla?" and desk.front == 1, "its own window came back to the front"
+    wait_for(lambda: not r.jobs)
+    assert not r.screen.locked()
+
+
+def test_tasks_side_by_side_never_mix_their_words(make):
+    desk = FakeDesktop()
+    r = make(desk)
+    ids = [r.add(f"t{n}", steps.chat_steps(plan("pass", 2, rounds=2) | {"question": f"question {n}"})) for n in range(4)]
+    for n, run_id in enumerate(ids):
+        wait_for(lambda i=run_id: r.items[i]["status"] == "done", 60)
+        assert r.items[run_id]["saved"]["C1, round 1"].endswith(f"question {n}")
+    assert all(len(p.asked) == 2 for p in desk.pages.values()) and len(desk.pages) == 8
+    assert desk.clip == "what the person had copied"
+
+
+def test_one_at_a_time_when_that_is_chosen_and_stop_stops_only_one(make):
+    desk = FakeDesktop()
+    r = make(desk)
+    r.settings.set("side_by_side", False)
+    a = r.add("a", steps.chat_steps(plan("same", 1)))
+    wait_for(lambda: 1 in desk.pages and desk.pages[1].asked)
+    desk.pages[1].ready_at = 1e18
+    b = r.add("b", [{"kind": "open", "what": "Notepad", "window": "N"}])
+    wait_for(lambda: r.items[a].get("now", "").startswith("C1"))
+    assert r.items[b]["status"] == "queued"
+    r.settings.set("side_by_side", True)
+    r.wake.set()
+    wait_for(lambda: r.items[b]["status"] == "done")
+    r.stop(a)
+    finish(r, a, "stopped")
+    wait_for(lambda: not r.jobs)
+    assert r.items[b]["status"] == "done" and not r.screen.locked()
+
+
+def test_a_question_to_the_person_does_not_hold_up_a_ready_answer(make):
+    desk = FakeDesktop()
+    r = make(desk)
+    r.settings.set("park_minutes", 1)
+    a = r.add("a", steps.chat_steps(plan("same", 1)))
+    wait_for(lambda: 1 in desk.pages and desk.pages[1].asked)
+    desk.pages[1].ready_at = 1e18
+    b = r.add("b", [{"kind": "me", "message": "Look at this"}])
+    wait_for(lambda: r.items[b]["status"] == "needs_you")
+    desk.pages[1].ready_at = 0
+    wait_for(lambda: r.items[a]["status"] == "done")
+    assert r.items[b]["status"] == "parked"
+    r.reply(b, "")
+    finish(r, b)
+
+
+def test_a_button_is_pressed_without_the_mouse_while_the_person_uses_it(make):
+    desk = FakeDesktop()
+    desk.on_open = lambda p: setattr(p, "extras", [("Export", 100, 100, lambda: p.lines.append("Exported"))])
+    r = make(desk)
+    idle = {"s": 99.0}
+    r.person_idle = lambda: idle["s"]
+    run_id = r.add("quiet", [{"kind": "open", "what": "Shop", "window": "S"}, {"kind": "wait", "seconds": 1}, {"kind": "button", "what": "Export", "window": "S"}])
+    wait_for(lambda: r.items[run_id]["at"] == 1)
+    idle["s"] = 0.0  # the person is writing something
+    run = finish(r, run_id)
+    assert desk.quiet_presses == ["Export"] and desk.pages[1].lines[-1] == "Exported" and desk.pages[1].clicked == []
+    assert any("without your mouse" in x["text"] for x in run["log"])
+
+
+def test_files_go_in_and_come_out(make, home):
+    from nyenz_agent.paths import user_folder
+
+    desk = FakeDesktop()
+    report = user_folder("Documents") / "My report.pdf"
+    report.write_bytes(b"%PDF")
+    desk.on_open = lambda p: setattr(p, "extras", [("Download", 100, 100, lambda: (user_folder("Downloads") / "result.csv").write_text("a,b"))])
+    r = make(desk)
+    run = finish(r, r.add("files", [{"kind": "open", "what": "https://c.example", "window": "C"}, {"kind": "attach", "what": f'"{report}"', "window": "C"},
+                                    {"kind": "download", "what": "Download", "window": "C"}, {"kind": "tofile", "what": "Notes: one", "text": "It is at {{Download}}"},
+                                    {"kind": "tofile", "what": "Notes: one", "text": "second"}]))
+    assert "FILE My report.pdf" in desk.pages[1].draft and desk.clip == "what the person had copied"
+    folder = user_folder("Documents") / "Nyenz Automation Agent"
+    assert (folder / "Notes one.txt").read_text().endswith("result.csv") and (folder / "Notes one (2).txt").read_text() == "second"
+    assert run["saved"]["Download"].endswith("result.csv")
+    bad = r.add("bad", [{"kind": "tofile", "what": "run.bat", "text": "del"}])
+    assert "can run by themselves" in stuck(r, bad)
+    r.reply(bad, "skip")
+    finish(r, bad)
+
+
+def test_the_side_panel_is_copied_not_the_answer(make):
+    desk = FakeDesktop()
+    desk.on_open = lambda p: setattr(p, "extras", [("Copy", 100, 500, lambda: setattr(desk, "clip", "\n".join(p.lines[-2:]))),
+                                                   ("Copy", 800, 60, lambda: setattr(desk, "clip", "<html>the page</html>"))])
+    r = make(desk)
+    run = finish(r, r.add("panel", [{"kind": "open", "what": "https://c.example", "window": "C"}, {"kind": "send", "text": "make a page", "window": "C"},
+                                    {"kind": "read", "window": "C", "take": "panel", "save": "Page"}]))
+    assert run["saved"]["Page"] == "<html>the page</html>" and desk.clip == "what the person had copied"
+
+
+class PretendWatcher:
+    does = [{"kind": "button", "what": "Export now", "window": "S"}]
+
+    def __init__(self, _desk):
+        pass
+
+    def know(self, windows):
+        self.known = windows
+
+    def start(self):
+        return self
+
+    def stop(self):
+        return [dict(s) for s in self.does]
+
+
+def test_what_the_person_did_is_kept_for_next_time(home, monkeypatch):
+    from nyenz_agent import learn
+    from nyenz_agent.api import Api
+
+    monkeypatch.setattr(learn, "Recorder", PretendWatcher)
+    api = Api(FakeDesktop(), watch_input=False, speed=0.05)
+    r = api._runner
+    r.can_watch = True
+    missing = {"kind": "button", "what": "Export", "window": "S"}
+    task = api.save_task({"name": "Shop", "steps": [{"kind": "open", "what": "Shop", "window": "S"}, missing, {"kind": "wait", "seconds": 1}]})["task"]
+    run_id = api.start_steps("Shop", task["steps"], task["id"])["id"]
+    stuck(r, run_id)
+    r.reply(run_id, "done")
+    finish(r, run_id)
+    assert next(x for x in api.state()["runs"] if x["id"] == run_id)["can_keep"]
+    kept = api.keep_mine(run_id)["task"]
+    assert [s.get("what") for s in kept["steps"]] == ["Shop", "Export now", None]
+    assert not next(x for x in api.state()["runs"] if x["id"] == run_id)["can_keep"]
+    skipped = api.start_steps("Shop", task["steps"], task["id"])["id"]
+    stuck(r, skipped)
+    r.reply(skipped, "skip")
+    assert "mine" not in finish(r, skipped)

@@ -239,6 +239,29 @@ class WindowsDesktop:
             user32.SetWindowPos(hwnd, None, *rect, 0x0014)
             time.sleep(0.15)
 
+    def fit(self, hwnd: int) -> None:
+        """A window that hangs over the edge of the screen comes back inside: a button there can't be pressed."""
+        win = self._win(hwnd)
+        if win is None or win.minimized or user32.IsZoomed(hwnd):
+            return
+        monitor = user32.MonitorFromWindow(hwnd, 2)
+        info = MonitorInfo(ctypes.sizeof(MonitorInfo))
+        if not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            return
+        left, top, right, bottom = info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom
+        edge = 12  # Windows' own invisible frame around a window
+        if win.x >= left - edge and win.y >= top - edge and win.x + win.w <= right + edge and win.y + win.h <= bottom + edge:
+            return
+        w, h = min(win.w, right - left), min(win.h, bottom - top)
+        user32.SetWindowPos(hwnd, None, max(left, min(win.x, right - w)), max(top, min(win.y, bottom - h)), w, h, 0x0014)
+        time.sleep(0.15)
+
+    def page_box(self, hwnd: int) -> tuple[int, int, int, int] | None:
+        """Where the page itself is in a browser window, without the browser's own buttons."""
+        found = [i for i in (self._info(e) for e in self._find(hwnd, (T_DOC,))) if i]
+        best = max(found, key=lambda i: i["w"] * i["h"], default=None)
+        return (best["x"], best["y"], best["w"], best["h"]) if best else None
+
     # ---------------------------------------------------------------- opening
     def _start_apps(self) -> list[tuple[str, str]]:
         """(name, id) of everything in the Start menu, Store apps included."""
@@ -343,8 +366,23 @@ class WindowsDesktop:
             return None
 
     def controls(self, hwnd: int) -> list[dict]:
-        out = [self._info(e) for e in self._find(hwnd, tuple(ROLES))]
-        return [i for i in out if i and i["w"] > 2 and i["h"] > 2]
+        out = [(self._info(e), e) for e in self._find(hwnd, tuple(ROLES))]
+        return [i | {"el": e} for i, e in out if i and i["w"] > 2 and i["h"] > 2]
+
+    @staticmethod
+    def press_quietly(control: dict) -> bool:
+        """Press through Windows, without the mouse and without bringing the window forward. False: this control can't."""
+        _, mod = _uia()
+        for pattern, kind, act in ((10000, "IUIAutomationInvokePattern", "Invoke"), (10015, "IUIAutomationTogglePattern", "Toggle"),
+                                   (10010, "IUIAutomationSelectionItemPattern", "Select"), (10005, "IUIAutomationExpandCollapsePattern", "Expand")):
+            try:
+                found = control["el"].GetCurrentPattern(pattern)
+                if found:
+                    getattr(found.QueryInterface(getattr(mod, kind)), act)()
+                    return True
+            except Exception:
+                continue
+        return False
 
     def look(self, hwnd: int, picture: bool, longest: int = 1280) -> Look:
         """The window's controls in the picture's own coordinates, and the picture itself when wanted."""
@@ -586,6 +624,22 @@ class WindowsDesktop:
             kernel32.GlobalUnlock(handle)
             if not user32.SetClipboardData(CF_UNICODETEXT, handle):
                 raise DesktopError("I couldn't copy the text.")
+        finally:
+            user32.CloseClipboard()
+
+    def set_clipboard_files(self, paths: list[str]) -> None:
+        """Files, the way Explorer copies them. Pasted into a chat they are attached."""
+        head = (20).to_bytes(4, "little") + bytes(12) + (1).to_bytes(4, "little")  # where the names start, no point, wide letters
+        data = head + ("\0".join(paths) + "\0\0").encode("utf-16-le")
+        self._clipboard()
+        try:
+            user32.EmptyClipboard()
+            handle = kernel32.GlobalAlloc(0x0042, len(data))
+            pointer = kernel32.GlobalLock(handle)
+            ctypes.memmove(pointer, data, len(data))
+            kernel32.GlobalUnlock(handle)
+            if not user32.SetClipboardData(15, handle):
+                raise DesktopError("I couldn't copy the file.")
         finally:
             user32.CloseClipboard()
 

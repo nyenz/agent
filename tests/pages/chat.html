@@ -9,6 +9,8 @@ const q = new URLSearchParams(location.search), $ = (i) => document.getElementBy
 document.title = who + " test chat";
 if (q.get("check")) { $("check").hidden = false; $("page").style.display = "none"; document.title = "Just a moment...";
   $("human").onclick = () => { $("check").remove(); $("page").style.display = "contents"; document.title = who + " test chat"; }; }
+if (q.get("panel")) { const d = document.createElement("div"); d.style = "position:fixed;right:0;top:0;width:35%;height:60%;background:#eef;padding:12px"; const b = document.createElement("button"); b.textContent = "Copy"; b.onclick = () => navigator.clipboard.writeText("<html>the artifact</html>");
+  const l = document.createElement("a"); l.textContent = "Download file"; l.href = URL.createObjectURL(new Blob(["one,two"], { type: "text/csv" })); l.download = "table.csv"; d.append(b, l); document.body.append(d); }
 let n = 0;
 function copyButton(text) {
   const b = document.createElement("button"); b.textContent = "Copy"; $("log").append(b);
@@ -21,8 +23,8 @@ function send() {
   const me = document.createElement("p"); me.style.whiteSpace = "pre-wrap"; me.textContent = text; $("log").append(me);
   const a = document.createElement("p"); $("log").append(a); $("send").textContent = "Stop generating";
   const words = `${who} answer ${n}: I read ${text.length} letters. The first word was ${text.split(/\s+/)[0]}. This answer arrives slowly, word by word.`.split(" ");
-  const t = setInterval(() => { if (!words.length) { clearInterval(t); $("send").textContent = "Send"; if (q.get("copy")) copyButton(a.textContent); return; } a.textContent += (a.textContent ? " " : "") + words.shift(); }, 130);
+  const t = setInterval(() => { if (!words.length) { clearInterval(t); $("send").textContent = "Send"; if (q.get("copy")) copyButton(a.textContent); return; } a.textContent += (a.textContent ? " " : "") + words.shift(); }, q.get("slow") ? 1100 : 130);
 }
 $("send").onclick = send; $("box").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
-$("box").onpaste = (e) => { e.preventDefault(); document.execCommand("insertText", false, e.clipboardData.getData("text/plain")); };
+$("box").onpaste = (e) => { e.preventDefault(); if (e.clipboardData.files.length) { for (const f of e.clipboardData.files) { const c = document.createElement("p"); c.textContent = f.name + ", " + f.size + " bytes"; $("bar").before(c); } return; } document.execCommand("insertText", false, e.clipboardData.getData("text/plain")); };
 </script>
