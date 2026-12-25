@@ -10,12 +10,18 @@ document.title = who + " test chat";
 if (q.get("check")) { $("check").hidden = false; $("page").style.display = "none"; document.title = "Just a moment...";
   $("human").onclick = () => { $("check").remove(); $("page").style.display = "contents"; document.title = who + " test chat"; }; }
 let n = 0;
+function copyButton(text) {
+  const b = document.createElement("button"); b.textContent = "Copy"; $("log").append(b);
+  b.onclick = () => navigator.clipboard.writeText("**" + text + "**\n\n```js\nlet fern = 1;\n```");
+}
+if (q.get("popup")) { const d = document.createElement("div"); d.style = "position:fixed;inset:0;background:#fffc;display:grid;place-content:center;z-index:9";
+  d.innerHTML = "<h2>Try our new app</h2><button>Get it</button><button>Not now</button>"; d.lastChild.onclick = () => { d.remove(); $("page").inert = false; }; $("page").inert = true; document.body.append(d); }
 function send() {
   const text = $("box").innerText.trim(); if (!text) return; $("box").innerText = ""; n++;
   const me = document.createElement("p"); me.style.whiteSpace = "pre-wrap"; me.textContent = text; $("log").append(me);
   const a = document.createElement("p"); $("log").append(a); $("send").textContent = "Stop generating";
   const words = `${who} answer ${n}: I read ${text.length} letters. The first word was ${text.split(/\s+/)[0]}. This answer arrives slowly, word by word.`.split(" ");
-  const t = setInterval(() => { if (!words.length) { clearInterval(t); $("send").textContent = "Send"; return; } a.textContent += (a.textContent ? " " : "") + words.shift(); }, 130);
+  const t = setInterval(() => { if (!words.length) { clearInterval(t); $("send").textContent = "Send"; if (q.get("copy")) copyButton(a.textContent); return; } a.textContent += (a.textContent ? " " : "") + words.shift(); }, 130);
 }
 $("send").onclick = send; $("box").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
 $("box").onpaste = (e) => { e.preventDefault(); document.execCommand("insertText", false, e.clipboardData.getData("text/plain")); };

@@ -253,21 +253,27 @@ class WindowsDesktop:
                 return hits[0]
         return None
 
+    def browsers(self) -> list[dict]:
+        return browsers.scan()
+
     def open(self, target: str, browser: str = "", profile: str = "", timeout: float = 25.0) -> Win:
         """Open a web page, folder, document or app, and return its new window."""
         target = target.strip().strip('"')
         before = {w.hwnd for w in self.windows()}
         front = user32.GetForegroundWindow()
         exe = ""
-        if re.match(r"^https?://", target, re.I) or re.fullmatch(r"[\w-]+(\.[\w-]+)+(/\S*)?", target) and Path(target).suffix.lower() not in RUNS_CODE:
-            url = target if "://" in target else "https://" + target
-            installed = browsers.scan()
+        web = target == "browser:" or re.match(r"^https?://", target, re.I)
+        if web or re.fullmatch(r"[\w-]+(\.[\w-]+)+(/\S*)?", target) and Path(target).suffix.lower() not in RUNS_CODE:
+            url = "" if target == "browser:" else target if "://" in target else "https://" + target
+            installed = self.browsers()
             chosen = next((b for b in installed if b["id"] == browser), None) or (installed[0] if installed else None)
             if chosen:
                 exe = Path(chosen["exe"]).name.lower()
                 subprocess.Popen(browsers.command(chosen, url, profile), close_fds=True)
-            else:
+            elif url:
                 os.startfile(url)
+            else:
+                raise DesktopError("I can't find a browser on this computer.")
         elif target.lower() in FOLDERS:
             os.startfile(Path.home() / FOLDERS[target.lower()])
         elif re.match(r"^([a-zA-Z]:[\\/]|\\\\)", target):

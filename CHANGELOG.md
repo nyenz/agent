@@ -2,6 +2,21 @@
 
 All notable changes. Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.3.0] - 2026-12-25
+
+### Added
+- **A status bar on every page**: working, paused, waiting for you, finished or stopped, with the step, the reason and the time.
+- **A problem no longer ends a task.** The app closes known pop-ups, lets the brain look at the screen once, and then asks: I did it, Try again, or Skip this step.
+- **Do steps yourself.** Press a coming step on the Desk and choose who does it.
+- **Browser profiles by command**: "open all my Brave profiles", "open Brave profile Claude at chatgpt", "how many profiles do I have". The Chats page can make one chat for each profile.
+- New steps: **Press a button** and **Close pop-ups**. Steps can carry a note about what to do when something unexpected happens.
+- More places for windows: quarters, thirds, and sharing the screen or half of it evenly.
+
+### Improved
+- Answers are taken with the page's own **Copy** button, so tables and code stay intact. A step can take only the code.
+- Waiting for a chat: it learns how long each site takes, presses Continue generating, and tries again once after an error of the site.
+- **Enter is checked.** "Type ... and press Enter" is one command, search boxes get Enter by themselves, and the same words are never typed twice.
+
 ## [1.2.1] - 2026-12-22
 
 ### Improved

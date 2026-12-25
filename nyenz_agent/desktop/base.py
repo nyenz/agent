@@ -56,9 +56,6 @@ class Look:
     extra: dict = field(default_factory=dict)
 
 
-SLOTS = ("left", "right", "full", "as_is")
-
-
 def fit_rect(window: tuple[int, int, int, int], area: tuple[int, int, int, int], centre: bool = False) -> tuple[int, int, int, int]:
     """Where a window (left, top, width, height) must go so all of it is inside the free part of the screen."""
     x, y, w, h = window
@@ -70,8 +67,16 @@ def fit_rect(window: tuple[int, int, int, int], area: tuple[int, int, int, int],
 
 
 def slot_rect(slot: str, area: tuple[int, int, int, int]) -> tuple[int, int, int, int] | None:
-    """'left', 'right', 'full', or 'grid:2/5' (second of five) inside the free screen area."""
+    """'left', 'right', 'full', a quarter ('top-left'), a third ('third-2'), 'grid:2/5' (second of five) or 'grid:2/5@left' (in that half)."""
     x, y, w, h = area
+    if "@" in slot:
+        slot, half = slot.split("@")
+        x, y, w, h = slot_rect(half, area)
+    if slot in {"top-left", "top-right", "bottom-left", "bottom-right"}:
+        i = ("top-left", "top-right", "bottom-left", "bottom-right").index(slot) + 1
+        return slot_rect(f"grid:{i}/4", (x, y, w, h))
+    if slot.startswith("third-"):
+        return x + (int(slot[6:]) - 1) * (w // 3), y, w // 3, h
     if slot == "left":
         return x, y, w // 2, h
     if slot == "right":
@@ -81,9 +86,13 @@ def slot_rect(slot: str, area: tuple[int, int, int, int]) -> tuple[int, int, int
     if slot.startswith("grid:"):
         index, count = (int(n) for n in slot[5:].split("/"))
         cols = 1 if count == 1 else 2 if count <= 4 else 3
+        if w < h * 1.1:  # a narrow place, such as half a screen
+            cols = 1 if count <= 3 else 2
         rows = -(-count // cols)
         i = index - 1
-        cw, rh = w // cols, h // rows
+        rh = h // rows
+        in_row = count - cols * (rows - 1) if i // cols == rows - 1 else cols  # the last row fills the width
+        cw = w // in_row
         return x + (i % cols) * cw, y + (i // cols) * rh, cw, rh
     return None
 

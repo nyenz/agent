@@ -283,3 +283,44 @@ def test_keys_are_unlocked_only_when_they_change(tmp_path, monkeypatch):
     assert keys.load(name) == "other-key-1234567"
     keys.save(name, "")
     assert keys.load(name) == ""
+
+
+def test_popup_buttons_are_only_harmless_ones():
+    from nyenz_agent.care import popup_button, wanted
+
+    win = Win(1, "t", "brave.exe", 0, 0, 1000, 800)
+    b = lambda name, y=300: {"name": name, "x": 1, "y": y, "w": 9, "h": 9, "enabled": True, "type": 50000}  # noqa: E731
+    for name in ("Accept all", "Send", "Close", "Later on", "Delete", "OK", "Allow", "Log in"):
+        assert popup_button([b(name)], win) is None, name
+    assert popup_button([b("Accept all"), b("Reject all")], win)["name"] == "Reject all"
+    assert popup_button([b("Close", 5), b("Restore pages?"), b("Close", 120)], win)["y"] == 120
+    assert wanted("If a pop-up asks to save the password, press Never. Then press Send.") == ["never"]
+    assert wanted("If it asks for a tour, do not press Start") == []
+
+
+def test_profile_commands_are_understood():
+    from nyenz_agent.browsers import understand
+
+    here = [{"id": "brave", "name": "Brave", "exe": "b", "profiles": [{"folder": "Default", "name": "Claude"}, {"folder": "Profile 1", "name": "GPT work"}]}]
+    names = lambda t: [p["name"] for p in (understand(t, here) or {}).get("profiles", [])]  # noqa: E731
+    assert names("open brave claude") == ["Claude"] and names("Open the GPT profile") == ["GPT work"]
+    assert names("open 2 brave profiles") == names("open every brave profile.") == ["Claude", "GPT work"]
+    assert understand("open brave claude at gemini", here)["url"] == "https://gemini.google.com/app"
+    for other in ("open brave", "open notepad", "write about brave people", "open brave and search for shoes"):
+        assert understand(other, here) is None, other
+    assert understand("open notepad", []) is None
+
+
+def test_copied_answers_are_compared():
+    from nyenz_agent.reading import code_only, same_answer
+
+    assert same_answer("# Azolla\n* It is a **small** [fern](https://x.example/a/b)", "Azolla\nIt is a small fern")
+    assert not same_answer("What is azolla?", "Azolla\nIt is a small fern that floats on water") and not same_answer("", "x")
+    assert code_only("Hi\n```js\nlet a = 1;\n```\nand\n```\nb\n```") == "let a = 1;\n\nb" and code_only("none") == ""
+
+
+def test_places_on_the_screen():
+    area = (0, 0, 1200, 900)
+    assert slot_rect("bottom-right", area) == (600, 450, 600, 450) and slot_rect("third-2", area) == (400, 0, 400, 900)
+    half = [slot_rect(f"grid:{n}/5@right", area) for n in range(1, 6)]
+    assert half[0] == (600, 0, 300, 300) and half[4] == (600, 600, 600, 300), "five in one half, nothing left empty"

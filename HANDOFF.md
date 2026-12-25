@@ -17,6 +17,7 @@ The old app (FanOut, 0.2.x) controlled its own browser from the inside. Chat sit
 | `reading.py` | Human checks, taking the answer out of a page, knowing when it is finished |
 | `steps.py` | The fixed steps and the Chats page plan |
 | `agent.py` | The AI step. Small models get a grammar: they can only name controls that exist |
+| `care.py` | Something unexpected: harmless pop-ups, one look by the brain, then the person |
 | `runner.py` | The queue, saved after every step; asking the person; parking; power cuts |
 | `brains.py`, `local_ai.py` | Online brains; model download and the llama.cpp engine |
 | `speedtest.py` | Five jobs with known answers |
@@ -31,6 +32,24 @@ The old app (FanOut, 0.2.x) controlled its own browser from the inside. Chat sit
 - Identity: a dispatcher's desk. Petrol is the live screen, yellow means "the agent is here" or the one main button; slab letters. The layout comes from the job: live screen, step track, path between chats, command bar. He does not want his other apps' colours copied here.
 - Design: shared pieces only, no browser-default controls, no underlined words, presets instead of colour choices.
 - Name: people see **Nyenz Automation Agent**. Hidden names stay: AppId, the `FanOut` folder, `NyenzAgent.exe`, `%APPDATA%\NyenzAgent`, and the `FanOut-Setup-` file. Change one and updates break or data is lost. Each release also has the same installer as `Nyenz-Automation-Agent-Setup-`.
+
+## The plan (agreed with him, December 2026)
+
+Done in 1.3: checked actions and Enter, status bar, handing steps over, Copy button, profiles, places, notes, pop-ups.
+
+**1.4**
+- Account list: name, site, browser profile, "signs in with" Google account, free or paid. No passwords.
+- Preset steps: Sign in (Continue with Google, choose the account, check the name), Sign out, Switch account, Ask in a new chat. First check "already signed in to the right account? Skip". ChatGPT first, then Claude; Gemini switches accounts, it never signs out, because that signs the whole profile out of Google. Passwords, codes and human checks are always his.
+- Limit timers: read the reset time a site shows, keep the clock time, remind him (also after a restart). Never hop between free accounts to get around a limit; offer waiting, his paid account or another service.
+- Laptop tab: processor, memory, graphics, disk, programs heaviest first in plain words, and the space this app uses. Looks only; closes nothing by itself.
+- Copy from a side panel (Claude artifacts), uploading and saving files.
+- Collect whichever chat finishes first; do another task while one waits.
+
+**1.5 and later**
+- Record: he does the job once, the app writes the steps by control names, with notes. Never records passwords.
+- Pressing through UI Automation without moving the mouse; a countdown before it takes the mouse.
+- Talking to it (speech to text on the laptop). Optional bigger brain (Qwen 3.5 9B).
+- First real job: carry one Nyenz Auto-Edit prompt to Claude and paste the answer back.
 
 ## Shipping a change
 
