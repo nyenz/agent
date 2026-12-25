@@ -37,6 +37,10 @@ The task waits and asks you. **I did it**: you did the step by hand and it goes 
 
 Then write its name in the bar at the bottom to do it again. Passwords are never read or kept.
 
+## Accounts and limits
+
+On **Accounts**, add each account with its Gmail and browser profile. Best: a browser profile for each account, signed in once. When a site says an account is used up, the app keeps the time, goes on by itself then and tells you.
+
 ## Browser profiles
 
 Write: `open all my Brave profiles`, `open Brave profile Claude at chatgpt`, or `how many Brave profiles do I have`.

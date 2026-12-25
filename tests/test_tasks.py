@@ -123,7 +123,7 @@ def test_signed_out_page_calls_the_person(make):
 
 def test_site_limit_is_told_in_plain_words(make):
     desk = FakeDesktop()
-    desk.on_open = lambda p: setattr(p, "answer", lambda _q: "You've reached your free message limit. Try again at 5 PM.")
+    desk.on_open = lambda p: setattr(p, "answer", lambda _q: "You've reached your free message limit. Try again later.")
     r = make(desk)
     assert "website's own limit" in stuck(r, r.add("ask", steps.chat_steps(plan("same", 1))))
 
@@ -592,3 +592,124 @@ def test_a_kept_risky_press_still_asks(make):
     r.reply(again, "no")
     finish(r, again)
     assert page.clicked == ["Delete account"]
+
+
+# ---------------------------------------------------------------- accounts
+def login_site(desk, signed=""):
+    """A pretend chat site with an account menu, a Google button and Google's list of accounts."""
+    state = {"who": signed}
+
+    def draw(p, step=""):
+        p.title, p.words, p.extras = "", "", []
+        p.signed_out = not state["who"]
+        if step == "google":
+            p.title, p.words = "Sign in - Google Accounts", "Choose an account\nto continue to the site"
+            p.extras = [(f"{a} {a}@gmail.com", 40, 100 + 60 * i, lambda a=a: (state.update(who=a), draw(p))) for i, a in enumerate(("main", "small"))]
+        elif not state["who"]:
+            p.extras = [("Continue with Google", 40, 200, lambda: draw(p, "google"))]
+        else:
+            p.extras = [("NK", 20, 700, lambda: p.extras.append(("Log out", 20, 640, lambda: (state.update(who=""), draw(p)))))]
+    desk.on_open = draw
+    return state
+
+
+def account(r, name, email="", profile="Default", site="chatgpt", **more):
+    return r.accounts.save({"name": name, "site": site, "email": email, "browser": "brave", "profile": profile, **more})
+
+
+def test_an_account_with_its_own_profile_needs_no_signing_in(make):
+    desk = FakeDesktop()
+    login_site(desk, "main")
+    r = make(desk)
+    a = account(r, "GPT Main", "main@gmail.com")
+    finish(r, r.add("x", [{"kind": "signin", "account": a["id"], "window": "GPT"}]))
+    assert desk.pages[1].clicked == [] and desk.opened == [("https://chatgpt.com/", "brave", "Default")]
+    assert r.accounts.all()[0]["signed_in"]
+
+
+def test_accounts_that_share_a_profile_are_changed(make):
+    desk = FakeDesktop()
+    state = login_site(desk, "main")
+    r = make(desk)
+    main, small = account(r, "GPT Main", "main@gmail.com"), account(r, "GPT Small", "small@gmail.com")
+    steps_ = [{"kind": "signin", "account": small["id"], "window": "GPT"}, {"kind": "send", "window": "GPT", "text": "hi"}, {"kind": "read", "window": "GPT"},
+              {"kind": "signout", "account": small["id"], "window": "GPT"}]
+    run = finish(r, r.add("x", steps_))
+    assert desk.pages[1].clicked == ["NK", "Log out", "Continue with Google", "small small@gmail.com", "NK", "Log out"]
+    assert run["saved"]["GPT"].startswith("Answer 1") and state["who"] == ""
+    assert not any(a["signed_in"] for a in r.accounts.all()) and main["id"] != small["id"]
+
+
+def test_googles_own_questions_are_the_persons(make):
+    desk = FakeDesktop()
+    state = login_site(desk)
+    r = make(desk)
+    a = account(r, "GPT", "stranger@gmail.com")
+    run_id = r.add("x", [{"kind": "signin", "account": a["id"], "window": "GPT"}])
+    wait_for(lambda: r.items[run_id]["status"] == "needs_you")
+    assert "stranger@gmail.com in Google's list" in r.items[run_id]["ask"]["message"]
+    page = desk.pages[1]
+    page.words = "Enter your password"
+    state["who"] = "stranger"
+    page.title, page.extras, page.signed_out = "", [], False
+    finish(r, run_id)
+
+
+def test_gemini_switches_and_never_signs_out(make):
+    desk = FakeDesktop()
+    r = make(desk)
+    a = account(r, "Gem", "me@gmail.com", site="gemini")
+    desk.on_open = lambda p: setattr(p, "extras", [("Google Account: David (me@gmail.com)", 900, 10, lambda: None)])
+    finish(r, r.add("x", [{"kind": "signin", "account": a["id"], "window": "G"}, {"kind": "signout", "account": a["id"], "window": "G"}]))
+    assert desk.opened[0][0] == "https://gemini.google.com/app?authuser=me@gmail.com" and desk.pages[1].clicked == []
+
+
+def test_a_used_up_account_waits_until_its_time_and_goes_on(make):
+    import time
+
+    desk = FakeDesktop()
+
+    def opened(p):
+        if len(desk.pages) == 1:
+            real, seen = p.answer, []
+            p.answer = lambda q: (seen.append(q), real(q) if len(seen) > 1 else "5-hour limit reached - resets in 2 hours")[1]
+    desk.on_open = opened
+    r = make(desk)
+    a = account(r, "GPT Main")
+    chats = plan("same", 2)
+    chats["chats"][0] = {"name": "C1", "account": a["id"], "url": "https://chatgpt.com/"}
+    run_id = r.add("ask", steps.chat_steps(chats))
+    wait_for(lambda: r.items[run_id]["status"] == "sleeping")
+    run = r.items[run_id]
+    assert run["saved"]["C2"].startswith("Answer 1"), "the other chat is finished first"
+    kept = r.accounts.get(a["id"])
+    assert abs(kept["ready_at"] - time.time() - 7200) < 60 and not kept["ready_about"] and "goes on by itself" in " ".join(r.told)
+    finish(r, r.add("other", [{"kind": "wait", "seconds": 1}]))
+    r.wake_now(run_id)
+    run = finish(r, run_id)
+    assert run["saved"]["C1"].startswith("Answer 2") and desk.pages[1].asked == ["What is azolla?"] * 2
+
+
+def test_timers_tell_once_and_are_right_after_a_restart(make):
+    import time
+
+    r = make(FakeDesktop())
+    a = account(r, "Claude Free", site="claude")
+    r.accounts.used_up(a["id"], "You've reached your limit. Resets in 1 hour")
+    r.accounts.used_up(a["id"], "You have hit your limit")
+    guess = r.accounts.get(a["id"])
+    assert guess["ready_about"] and abs(guess["ready_at"] - time.time() - 3600) < 5, "without a time, the last wait is the guess"
+    assert r.accounts.became_ready() == []
+    r.accounts.set_timer(a["id"], time.time() - 5)
+    from nyenz_agent.accounts import Accounts
+
+    assert [x["name"] for x in Accounts().became_ready()] == ["Claude Free"] and Accounts().became_ready() == []
+
+
+def test_accounts_are_checked():
+    from nyenz_agent.accounts import clean
+
+    for bad in ({"site": "x", "name": "a"}, {"site": "claude", "name": ""}, {"site": "gemini", "name": "g"}, {"site": "claude", "name": "c", "email": "nyenz"}, {"site": "other", "name": "o"}):  # noqa: E501
+        with pytest.raises(ValueError):
+            clean(bad)
+    assert clean({"site": "claude", "name": " c ", "password": "x"}) == {"site": "claude", "name": "c", "plan": "free", "email": ""}

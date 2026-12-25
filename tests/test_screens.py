@@ -255,7 +255,7 @@ def test_every_page_fits(app, width):
     page, api, desk = app
     desk.open("ChatGPT")
     page.set_viewport_size({"width": width, "height": 680})
-    for name in ("Desk", "Chats", "Saved tasks", "Answers", "AI brain", "Settings"):
+    for name in ("Desk", "Chats", "Saved tasks", "Answers", "Accounts", "AI brain", "Laptop", "Settings"):
         nav(page, name)
         shot(page, f"w{width}-{name.replace(' ', '')}")
         if name == "Chats" and width < 860:  # nothing may be squeezed out of sight here
@@ -348,3 +348,51 @@ def test_showing_a_job_and_keeping_it(app, monkeypatch):
     page.get_by_label("What should I do?").fill("Log out of ChatGPT")
     page.get_by_label("What should I do?").press("Enter")
     page.get_by_text("I know this one: Leave ChatGPT.").wait_for()
+
+
+def test_accounts_are_added_timed_and_chosen(app):
+    page, api, desk = app
+    nav(page, "Accounts")
+    for name, email, plan in (("GPT Main", "main@gmail.com", "Paid"), ("GPT Small", "small@gmail.com", "Free")):
+        page.get_by_role("button", name="Add an account").click()
+        page.get_by_label("Name", exact=True).fill(name)
+        page.get_by_label("Gmail or other email").fill(email)
+        choose(page, "Plan", plan)
+        choose(page, "Brave profile", "GE Solutions")
+        if name == "GPT Main":
+            shot(page, "21-new-account")
+        page.get_by_role("button", name="Save", exact=True).click()
+        page.locator(".acc h3").get_by_text(name).wait_for()
+    page.get_by_text("Shares its profile").first.wait_for()
+    page.get_by_role("button", name="Timer").nth(1).click()
+    page.locator(".drop").get_by_role("option", name="Type the time").click()
+    page.get_by_label("When is it ready again").fill("in 2 hours")
+    page.get_by_role("button", name="Set", exact=True).click()
+    page.locator(".ready.wait").get_by_text("2 h").wait_for()
+    shot(page, "22-accounts")
+    small = next(a for a in api._runner.accounts.all() if a["name"] == "GPT Small")
+    api._runner.accounts.set_timer(small["id"], 1)
+    page.get_by_text("GPT Small should be ready again.").wait_for()
+    nav(page, "Chats")
+    choose(page, "Account", "GPT Small")
+    assert page.locator(".seat").first.get_by_label("Browser", exact=True).count() == 0
+    shot(page, "23-chat-account")
+    page.get_by_label("Question", exact=True).fill("hi")
+    page.get_by_role("button", name="Start chats").click()
+    wait_for(lambda: any(x[2] == "Profile 1" for x in desk.opened))
+
+
+def test_the_laptop_page(app, monkeypatch):
+    page, api, _ = app
+    gigabyte = 10**9
+    monkeypatch.setattr(api._laptop, "look", lambda: {
+        "cpu": 34, "memory": 91, "memory_used": 14.6 * gigabyte, "memory_total": 16 * gigabyte, "graphics": 22, "disk": 71, "disk_free": 140 * gigabyte, "tone": "bad", "word": "Full",  # noqa: E501
+        "why": "The memory is almost full, so everything gets slow. Brave takes the most, 6.1 GB. Close something first.", "programs": [
+            {"name": n, "cpu": c, "memory": m * gigabyte, "count": k, "mine": mine} for n, c, m, k, mine in
+            (("Brave", 12.4, 6.1, 31, False), ("The AI brain", 9.0, 2.4, 1, True), ("Windows itself", 4.2, 1.9, 88, False), ("CapCut", 6.1, 1.3, 4, False), ("This app", 0.8, 0.2, 7, True))]})  # noqa: E501
+    nav(page, "Laptop")
+    page.get_by_text("Close something first").wait_for()
+    page.get_by_text("AI brains").wait_for()
+    shot(page, "24-laptop")
+    page.get_by_role("button", name="Empty").click()
+    page.get_by_text("Emptied.").wait_for()

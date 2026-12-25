@@ -10,6 +10,7 @@ from collections.abc import Callable
 
 from . import care
 from . import steps as steps_mod
+from .accounts import SITES, Accounts, reset_time
 from .brains import BrainError, Brains
 from .desktop.base import DesktopError, StopRun
 from .freefall.act.interrupt import UserInputMonitor
@@ -17,12 +18,22 @@ from .freefall.safety.killswitch import KillSwitch
 from .store import Folder, Settings
 
 log = logging.getLogger(__name__)
-OPEN = {"queued", "running", "needs_you", "parked"}
+OPEN = {"queued", "running", "needs_you", "parked", "sleeping"}
 IDLE_AFTER = 1.5  # seconds without the person touching the mouse or keyboard before the agent goes on
+
+
+def clock(at: float) -> str:
+    """3:40 PM, or Mon 3:40 PM when it is not today."""
+    same = time.localtime(at)[:3] == time.localtime()[:3]
+    return time.strftime("%I:%M %p" if same else "%a %I:%M %p", time.localtime(at)).replace(" 0", " ").removeprefix("0")
 
 
 class Parked(Exception):
     """The task waits for the person while the next one runs."""
+
+
+class Sleeping(Exception):
+    """The task goes on at a later moment: an account is used up until then."""
 
 
 class Ctx:
@@ -31,7 +42,8 @@ class Ctx:
     def __init__(self, runner: Runner, run: dict) -> None:
         self.runner, self.run = runner, run
         self.desk, self.brains, self.settings = runner.desk, runner.brains, runner.settings
-        self.windows: dict[str, int] = {}
+        self.accounts = runner.accounts
+        self.windows = runner.kept.setdefault(run["id"], {})  # a task that waited finds its own windows again
         runner.names = self.windows
 
     @property
@@ -177,6 +189,7 @@ class Runner:
         self.desk, self.brains, self.settings, self.notify = desk, brains, settings, notify
         self.speed = speed  # below 1 only in tests
         self.runs = Folder("runs")
+        self.accounts = Accounts()
         self.lock = threading.RLock()
         self.items: dict[str, dict] = {}
         self.stop_flag = threading.Event()
@@ -187,6 +200,7 @@ class Runner:
         self.answer: str | None = None
         self.current = ""
         self.revision = 0
+        self.kept: dict[str, dict[str, int]] = {}  # the windows of open tasks
         self.watch_input = watch_input
         self.monitor: UserInputMonitor | None = None
         self.input_warning = ""
@@ -364,7 +378,7 @@ class Runner:
     # ------------------------------------------------------------ the work
     def _next(self) -> dict | None:
         with self.lock:
-            queued = [r for r in self.items.values() if r["status"] == "queued"]
+            queued = [r for r in self.items.values() if r["status"] == "queued" or (r["status"] == "sleeping" and r.get("wake_at", 0) <= time.time())]
             return min(queued, key=lambda r: (not r.get("first"), r["created"])) if queued else None
 
     def _work(self) -> None:
@@ -400,6 +414,9 @@ class Runner:
         try:
             while run["at"] < len(run["steps"]):
                 step = run["steps"][run["at"]]
+                if step.get("after", 0) > time.time():
+                    run["wake_at"] = step["after"]
+                    raise Sleeping
                 ctx.log(steps_mod.describe(step), "step")
                 run["step_since"] = time.time()
                 ctx.status("Working")
@@ -414,6 +431,9 @@ class Runner:
         except StopRun:
             run["status"], run["now"], run["ask"] = "stopped", "", None
             ctx.log("Stopped", "warn")
+        except Sleeping:
+            run["status"], run["now"] = "sleeping", ""
+            ctx.log(f"I go on by myself at about {clock(run['wake_at'])}", "warn")
         except Parked:
             run["status"], run["now"] = "parked", ""
             ctx.log("Still waiting for you. I do the next task meanwhile", "warn")
@@ -422,6 +442,8 @@ class Runner:
             ctx.log(str(exc), "bad")
             self.notify("A task stopped", str(exc))
         run["ended"] = time.time()
+        if run["status"] not in OPEN:
+            self.kept.pop(run["id"], None)
         self.save(run)
 
     def _step(self, ctx: Ctx, step: dict) -> None:
@@ -445,6 +467,11 @@ class Runner:
                     return
                 steps_mod.do(ctx, step)
                 return
+            except steps_mod.LimitReached as exc:
+                if self._wait_for_limit(ctx, exc):
+                    return
+                problem = str(exc) + " It doesn't say when it is ready again. You can set a timer on the Accounts page."
+                cleared = True
             except (steps_mod.StepFailed, BrainError, DesktopError) as exc:
                 problem = str(exc)
             ctx.log(problem, "bad")
@@ -458,6 +485,52 @@ class Runner:
             seen = f" What I see: {run['seen']}" if run.get("seen") else ""
             told = ctx.need_person("stuck", problem + sent + seen) or "done"
             run["committed"], cleared = False, False
+
+    def _wait_for_limit(self, ctx: Ctx, exc: steps_mod.LimitReached) -> bool:
+        """The site says when this account can go on: do the rest of the task first, then ask again at that time."""
+        run, at = ctx.run, ctx.run["at"]
+        a = self.account_of(run, exc.window)
+        until = 0.0
+        if a:
+            a = self.accounts.used_up(a["id"], exc.said)
+            until = a["ready_at"]
+        until = until or reset_time(exc.said) or 0.0
+        if until <= time.time() or until - time.time() > 8 * 86400:
+            return False
+        until += 60  # a minute later, so a clock that is a little off doesn't matter
+        asked = next((i for i in range(at, -1, -1) if run["steps"][i]["kind"] == "send" and run["steps"][i].get("window") == exc.window), None)
+        if asked is None:
+            return False
+        with self.lock:
+            read, rest = run["steps"][at], run["steps"][at + 1:]
+            name = "{{" + (read.get("save") or exc.window) + "}}"
+            again = [dict(run["steps"][asked]) | {"after": until}, {k: v for k, v in read.items() if k != "after"}]
+            needed = any(name in str(s.get("text", "")) or s.get("window") == exc.window for s in rest)
+            run["steps"] = run["steps"][: at + 1] + (again + rest if needed or not rest else rest + again)
+            run["committed"] = False
+        ctx.log(f"{exc} I ask again at about {clock(until)}", "warn")
+        self.notify(f"{a['name'] if a else exc.window} is used up", f"Ready again at about {clock(until)}. The task goes on by itself then.")
+        return True
+
+    def account_of(self, run: dict, label: str) -> dict | None:
+        """The saved account behind a window of this task: chosen in the step, or the only one for that site and profile."""
+        step = next((s for s in run["steps"] if s["kind"] in {"open", "signin"} and s.get("window") == label), {})
+        if step.get("account"):
+            return self.accounts.get(step["account"])
+        fits = [a for a in self.accounts.all() if step.get("what") and a.get("profile", "") == step.get("profile", "")
+                and (SITES[a["site"]]["url"] or a.get("url") or "?").split("//")[-1].split("/")[0] == step["what"].split("//")[-1].split("/")[0]]
+        return fits[0] if len(fits) == 1 else next((a for a in fits if a.get("signed_in")), None)
+
+    def wake_now(self, run_id: str) -> None:
+        """Don't wait any longer: try again now."""
+        with self.lock:
+            run = self._get(run_id)
+            if run["status"] != "sleeping":
+                return
+            run["steps"][run["at"]].pop("after", None)
+            run.update(status="queued", first=True)
+            self.save(run)
+        self.wake.set()
 
     def step_by(self, run_id: str, index: int, who: str) -> None:
         """Before a step starts: who does it. 'agent', 'me' or 'skip'."""

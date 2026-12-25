@@ -88,7 +88,7 @@ class FakeDesktop:
     def window(self, hwnd):
         page = self.pages.get(hwnd)
         if page:
-            page.win.title = "Just a moment..." if page.check else f"{page.target} - Brave"
+            page.win.title = "Just a moment..." if page.check else getattr(page, "title", "") or f"{page.target} - Brave"
         return page.win if page else None
 
     def foreground(self):
@@ -118,7 +118,7 @@ class FakeDesktop:
         if page.check:
             return "Verify you are human by completing the action below."
         if page.signed_out:
-            return "Welcome back\nLog in\nSign up"
+            return getattr(page, "words", "") or "Welcome back\nLog in\nSign up"
         return "\n".join([*page.lines, page.draft, "Chats can make mistakes."])
 
     def boxes(self, hwnd):

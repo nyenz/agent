@@ -39,7 +39,7 @@ $p = Start-Process $app -PassThru
 Check ($p.WaitForExit(150000)) "the window opens, shows its pages and closes fully"
 $seen = Get-Content $env:NYENZ_AGENT_CI -Raw; Write-Host $seen
 $seen = $seen | ConvertFrom-Json
-Check ($seen.ready -and $seen.pages.Count -eq 6 -and -not $seen.error) "all six pages drew in the real window"
+Check ($seen.ready -and $seen.pages.Count -eq 8 -and -not $seen.error) "all eight pages drew in the real window"
 Check $seen.inside "the whole window is on the screen, nothing under the taskbar"
 Check ($seen.sleeps -and $seen.wakes) "it rests while minimised and is up to date again at once"
 Remove-Item Env:NYENZ_AGENT_CI, Env:NYENZ_AGENT_CI_SHOTS

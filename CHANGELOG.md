@@ -2,6 +2,13 @@
 
 All notable changes. Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.5.0] - 2026-12-25
+
+### Added
+- **Accounts page**: add as many accounts as you have, with the site, Gmail, free or paid, and browser profile. New steps **Sign in** and **Sign out**, and the Chats page can use an account. Accounts that share a browser profile are changed by signing out and in with Google. Passwords, codes and Google's own questions stay yours.
+- **Limit timers**: when a site says an account is used up, the time is read ("resets 3 PM", "Monday at 9 AM", "in 2 hours"), shown on the account, and the task goes on by itself then. The rest of the task is done first. You are told when an account should be ready, also after the laptop was off.
+- **Laptop page**: how full the laptop is in one sentence, processor, memory, graphics chip, disk, the programs heaviest first, and what this app takes on the disk. The status bar says so when the memory is almost full.
+
 ## [1.4.1] - 2026-12-25
 
 ### Fixed

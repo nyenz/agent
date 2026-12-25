@@ -20,16 +20,18 @@ const PAGES = {
   chats: { name: "Chats", ic: "messages-square", draw: drawChats },
   tasks: { name: "Saved tasks", ic: "list-checks", draw: drawTasks },
   answers: { name: "Answers", ic: "message-square-text", draw: drawAnswers },
+  accounts: { name: "Accounts", ic: "users", draw: drawAccounts },
   brain: { name: "AI brain", ic: "brain", draw: drawBrain },
+  laptop: { name: "Laptop", ic: "laptop", draw: drawLaptop },
   settings: { name: "Settings", ic: "settings", draw: drawSettings },
 };
 const STATUS = {
-  queued: ["In line", "wait"], running: ["Working", "good"], needs_you: ["Needs you", "wait"], parked: ["Waiting for you", "wait"],
+  queued: ["In line", "wait"], running: ["Working", "good"], needs_you: ["Needs you", "wait"], parked: ["Waiting for you", "wait"], sleeping: ["Waits for a limit", "wait"],
   done: ["Finished", "good"], failed: ["Stopped by a problem", "bad"], stopped: ["Stopped", "quiet"],
 };
-const STEP_ICON = { open: "app-window", send: "send", read: "message-square-text", paste: "clipboard-paste", press: "keyboard", copy: "copy", wait: "clock", me: "hand", do: "sparkles", button: "mouse-pointer-2", popups: "x", type: "pencil" };
-const STEP_WORD = { open: "Open", send: "Ask", read: "Wait for answer", paste: "Paste", press: "Press keys", copy: "Copy", wait: "Wait", me: "Your turn", do: "Do", button: "Press button", popups: "Close pop-ups", type: "Type" };
-const OPEN = ["queued", "running", "needs_you", "parked"];
+const STEP_ICON = { open: "app-window", send: "send", read: "message-square-text", paste: "clipboard-paste", press: "keyboard", copy: "copy", wait: "clock", me: "hand", do: "sparkles", button: "mouse-pointer-2", popups: "x", type: "pencil", signin: "log-in", signout: "log-out" };
+const STEP_WORD = { open: "Open", send: "Ask", read: "Wait for answer", paste: "Paste", press: "Press keys", copy: "Copy", wait: "Wait", me: "Your turn", do: "Do", button: "Press button", popups: "Close pop-ups", type: "Type", signin: "Sign in", signout: "Sign out" };
+const OPEN = ["queued", "running", "needs_you", "parked", "sleeping"];
 const runs = () => S.runs;
 const waiting = () => runs().filter((r) => r.ask).length;
 const nowRun = () => runs().find((r) => r.id === S.current);
@@ -58,8 +60,10 @@ function nowLine() {
   if (S.recording) { const n = S.recording.steps.length; return { tone: "bad", ic: "circle-dot", head: "Watching you", what: n ? `${n} ${n === 1 ? "step" : "steps"} so far. Last: ${S.recording.steps.at(-1)}` : "Do the job once, the way you always do it", act: ["I am done", "watched"] }; }
   if (wait && (!r || r.id === wait.id)) return { tone: "wait", ic: "hand", head: "Waiting for you", what: `${wait.name}: ${wait.ask.message}`, time: span(now - wait.ask.since), act: page === "desk" ? null : ["Show", "desk"] };
   if (S.paused) return { tone: "wait", ic: "pause", head: "Paused", what: r ? `${r.name}, at step ${Math.min(r.at + 1, r.total)} of ${r.total}` : line ? `${line} ${line === 1 ? "task waits" : "tasks wait"} until you press Go on` : "New tasks wait until you press Go on", act: ["Go on", "go"] };
-  if (r) { const held = /^(You are using|The laptop is locked)/.test(r.now); return { tone: held ? "wait" : "good", ic: held ? "hand" : "", head: held ? "Waiting" : "Working", what: `Step ${Math.min(r.at + 1, r.total)} of ${r.total}: ${r.now && r.now !== "Working" ? r.now : full?.labels?.[r.at] || r.name}`, time: span(now - (r.step_since || now)) + (more ? ` \u00b7 ${more}` : ""), act: ["Stop", "stop"] }; }
+  if (r) { const held = /^(You are using|The laptop is locked)/.test(r.now); return { tone: held ? "wait" : "good", ic: held ? "hand" : "", head: held ? "Waiting" : "Working", what: `Step ${Math.min(r.at + 1, r.total)} of ${r.total}: ${r.now && r.now !== "Working" ? r.now : full?.labels?.[r.at] || r.name}`, time: span(now - (r.step_since || now)) + (S.full ? `, ${S.full}` : "") + (more ? ` \u00b7 ${more}` : ""), act: ["Stop", "stop"] }; }
   const last = runs().filter((x) => x.ended && now - x.ended < 900 && !OPEN.includes(x.status)).sort((a, b) => b.ended - a.ended)[0];
+  const nap = runs().filter((x) => x.status === "sleeping").sort((a, b) => a.wake_at - b.wake_at)[0];
+  if (nap) return { tone: "wait", ic: "clock", head: "Waiting for a limit", what: `${nap.name} goes on by itself at about ${when(nap.wake_at)}`, act: ["Try now", "nap", nap.id] };
   if (last) return { tone: last.status === "done" ? "good" : last.status === "failed" ? "bad" : "", ic: last.status === "done" ? "check" : "square", head: last.status === "done" ? "Finished" : "Stopped", what: last.name + (last.error ? ": " + last.error : ""), act: last.can_learn && !last.learned ? ["Remember this way", "keep", last.id] : ["Open", "answers", last.id] };
   return { tone: "", ic: "circle-help", head: "Ready", what: S.brain.ready ? "Write a task below" : "Write a task below. For more than simple commands, download a brain on the AI brain page" };
 }
@@ -71,7 +75,7 @@ function drawStatus() {
   if (same && old) { old.textContent = n.time || ""; return; } // only the clock moved: the buttons stay as they are
   box.dataset.key = JSON.stringify({ ...n, time: 0 });
   box.className = "status " + n.tone;
-  const run = { watched: stopWatching, keep: () => keepWay(n.act[2]), desk: () => go("desk"), answers: () => { openRun = n.act[2]; go("answers"); }, go: async () => { await ask("pause", false); await refresh(); }, stop: async () => { const r = nowRun(); if (r) await ask("stop", r.id); await refresh(); } };
+  const run = { nap: async () => { await ask("wake_now", n.act[2]); await refresh(); }, watched: stopWatching, keep: () => keepWay(n.act[2]), desk: () => go("desk"), answers: () => { openRun = n.act[2]; go("answers"); }, go: async () => { await ask("pause", false); await refresh(); }, stop: async () => { const r = nowRun(); if (r) await ask("stop", r.id); await refresh(); } };
   box.replaceChildren(...[n.ic ? icon(n.ic) : h("i", { class: "live" }), h("b", {}, n.head), h("span", { class: "what" }, n.what), h("span", { class: "mono" }, n.time || ""),
     n.act && btn(n.act[0], run[n.act[1]], { small: true, kind: n.tone === "wait" ? "main-b" : "", title: null })].filter(Boolean));
 }
@@ -169,7 +173,7 @@ function drawLine() {
   const none = { open: "Nothing is in line.", done: "No task has finished yet.", other: "Nothing was stopped." };
   return [h("header", {}, h("h2", {}, "Tasks")), h("div", { class: "in-pad" }, tabs(lineTab, [{ id: "open", name: "Open", count: sets.open.length }, { id: "done", name: "Finished", count: sets.done.length }, { id: "other", name: "Stopped", count: sets.other.length }], (v) => { lineTab = v; redraw(); })),
     h("div", { class: "scroll" }, sets[lineTab].length ? sets[lineTab].map((r) => h("button", { class: "item" + (lit === r.id ? " lit" : ""), onclick: () => { openRun = r.id; go("answers"); } }, h("b", {}, r.name),
-      h("small", { class: r.error ? "bad" : "" }, r.error || (r.ask ? r.ask.message : r.status === "done" ? day(r.ended || r.created) : `${STATUS[r.status][0]}, step ${Math.min(r.at + 1, r.total)} of ${r.total}`)))) : h("p", { class: "empty" }, none[lineTab]))];
+      h("small", { class: r.error ? "bad" : "" }, r.error || (r.ask ? r.ask.message : r.status === "sleeping" ? `Goes on by itself at about ${when(r.wake_at)}` : r.status === "done" ? day(r.ended || r.created) : `${STATUS[r.status][0]}, step ${Math.min(r.at + 1, r.total)} of ${r.total}`)))) : h("p", { class: "empty" }, none[lineTab]))];
 }
 function drawUpdate() {
   const u = S.update;
@@ -225,13 +229,18 @@ function drawChats() {
 const browserOf = (c) => installed.find((x) => x.id === c.browser) || installed.find((x) => x.id === S.settings.browser) || installed[0];
 const many = (c) => browserOf(c)?.profiles.length || 0;
 const profileField = (b, value, set) => field(`${b.name} profile`, pick(value || "", [{ id: "", name: "Last used" }, ...b.profiles.map((p) => ({ id: p.folder, name: p.name }))], set));
+const hostOf = (u) => String(u || "").replace(/^https?:\/\//, "").split("/")[0];
+const accountsFor = (c) => S.accounts.filter((a) => hostOf(ACCOUNT_SITES[a.site]?.[1] || a.url) === hostOf(c.url));
 function seat(c, i, draw, next, lastOne) {
-  const known = SITES.find((s) => s[1] === c.url), b = browserOf(c), twin = plan.chats.findIndex((x) => x.url === c.url && x.browser === c.browser && x.profile === c.profile);
+  if (c.account && !S.accounts.some((a) => a.id === c.account)) c.account = "";
+  const mine = accountsFor(c), chosen = S.accounts.find((a) => a.id === c.account);
+  const known = SITES.find((s) => s[1] === c.url), b = browserOf(c), twin = plan.chats.findIndex((x) => x.url === c.url && (c.account ? x.account === c.account : !x.account && x.browser === c.browser && x.profile === c.profile));
   return h("section", { class: "seat" }, h("header", {}, h("span", { class: "n" }, i + 1), h("h3", {}, nameOf(c, i)), plan.chats.length > 1 && btn("", () => { plan.chats.splice(i, 1); draw(); }, { ic: "x", title: `Remove ${nameOf(c, i)}` })),
-    h("div", {}, field("Website", pick(known ? known[1] : "other", [...SITES.map((s) => ({ id: s[1], name: s[0] })), { id: "other", name: "Another site" }], (v) => { const s = SITES.find((x) => x[1] === v); c.url = s ? s[1] : ""; c.name = s ? s[0] : ""; draw(); })),
+    h("div", {}, field("Website", pick(known ? known[1] : "other", [...SITES.map((s) => ({ id: s[1], name: s[0] })), { id: "other", name: "Another site" }], (v) => { const s = SITES.find((x) => x[1] === v); c.url = s ? s[1] : ""; c.name = s ? s[0] : ""; c.account = ""; draw(); })),
       !known && [field("Name", input(c.name, (v) => (c.name = v), { place: "My chat", max: 40 })), field("Web address", input(c.url, (v) => (c.url = v), { place: "https://...", max: 400 }))],
-      field("Browser", pick(c.browser, installed.map((x) => ({ id: x.id, name: x.name })), (v) => { c.browser = v; c.profile = ""; draw(); }, { place: "Usual browser", disabled: !installed.length })),
-      b?.profiles.length > 0 && profileField(b, c.profile, (v) => { c.profile = v; draw(); }), twin < i && h("p", { class: "warn" }, `Same site and profile as chat ${twin + 1}`),
+      mine.length > 0 && field("Account", pick(c.account || "", [{ id: "", name: "The one signed in now" }, ...mine.map((a) => ({ id: a.id, name: a.name, about: readyText(a) }))], (v) => { c.account = v; draw(); })), chosen && busyUntil(chosen) > 0 && h("p", { class: "warn" }, readyText(chosen)),
+      !c.account && field("Browser", pick(c.browser, installed.map((x) => ({ id: x.id, name: x.name })), (v) => { c.browser = v; c.profile = ""; draw(); }, { place: "Usual browser", disabled: !installed.length })),
+      !c.account && b?.profiles.length > 0 && profileField(b, c.profile, (v) => { c.profile = v; draw(); }), twin < i && h("p", { class: "warn" }, `Same ${c.account ? "account" : "site and profile"} as chat ${twin + 1}`),
       plan.mode === "each" && field("Its question", input(c.question, (v) => (c.question = v), { area: true }))),
     next && h("footer", {}, icon(lastOne ? (plan.rounds > 1 ? "repeat" : "check") : "arrow-right"), next));
 }
@@ -240,7 +249,7 @@ function seat(c, i, draw, next, lastOne) {
 const KINDS = {
   do: ["Do something (AI)", "Say it in your own words"], open: ["Open", "A website, app or folder"], send: ["Ask a chat", "Paste a question and send it"], read: ["Wait for the answer", "Save what the chat answers"],
   button: ["Press a button", "By its name, such as Log out"], popups: ["Close pop-ups", "Not now, No thanks, Reject all"],
-  type: ["Type in a box", "By its name, such as Search"],
+  type: ["Type in a box", "By its name, such as Search"], signin: ["Sign in", "With one of your accounts"], signout: ["Sign out", "Of one of your accounts"],
   copy: ["Copy", "Save selected text"], paste: ["Paste text", "Where the cursor is"], press: ["Press keys", "Such as ctrl+t"], wait: ["Wait", "Some seconds"], me: ["Wait for me", "I do something myself"],
 };
 let draft = null, savedCopy = "";
@@ -270,7 +279,7 @@ function watchPanel() {
     h("p", { class: "hint" }, "I never read passwords. A password box becomes a step that you do yourself."));
 }
 function editor(draw, load, edit) {
-  const names = () => [...new Set(draft.steps.filter((s) => s.kind === "open" && s.window).map((s) => s.window))];
+  const names = () => [...new Set(draft.steps.filter((s) => ["open", "signin"].includes(s.kind) && s.window).map((s) => s.window))];
   const title = input(draft.name, (v) => (draft.name = v), { place: "Example: Morning windows", max: 80 });
   const says = field("Other words that start it (its name always does)", input(draft.says, (v) => (draft.says = v), { place: "Example: log out of ChatGPT", max: 300 }));
   const save = async () => { if (!draft.name.trim()) { wrong(title, "Give the task a name."); return null; } const r = await ask("save_task", draft); if (!r.ok) return null; draft = structuredClone(r.task); savedCopy = JSON.stringify(draft); toast("Saved."); await load(); return draft; };
@@ -296,14 +305,17 @@ function stepFields(s, names, draw) {
   const tick = (key, label) => h("div", { class: "tick" }, toggle(!!s[key], (v) => { s[key] = v; }, label), label);
   const text = (label, key, place, opt = {}) => field(label, input(s[key], (v) => (s[key] = v), { place, area: opt.area, max: opt.max }), opt.hint, opt.wide);
   const win = (label = "In which window") => field(label, pick(s.window || "", [...(["send", "read"].includes(s.kind) ? [] : [{ id: "", name: "The one in front" }]), ...names().map((n) => ({ id: n, name: n }))], (v) => (s.window = v), { place: names().length ? "Choose" : "Name a window in an Open step" }));
-  const kind = field("Step", pick(s.kind, Object.entries(KINDS).map(([id, [name, about]]) => ({ id, name, about })), (v) => { for (const k of Object.keys(s)) if (!["kind", "window", "text", "note", "who"].includes(k)) delete s[k]; s.kind = v; if (v === "open") s.slot = "as_is"; if (v === "wait") s.seconds = 5; if (v === "copy") s.what = "selection"; draw(); }));
+  const placeField = () => field("Place", pick(s.slot || "as_is", [{ id: "as_is", name: "Leave as it opens" }, { id: "auto", name: "Share the screen", about: "All windows with this choice, side by side" }, { id: "auto-left", name: "Share the left half" }, { id: "auto-right", name: "Share the right half" }, { id: "full", name: "Whole screen" }, { id: "left", name: "Left half" }, { id: "right", name: "Right half" }, { id: "top-left", name: "Top left quarter" }, { id: "top-right", name: "Top right quarter" }, { id: "bottom-left", name: "Bottom left quarter" }, { id: "bottom-right", name: "Bottom right quarter" }, { id: "third-1", name: "Left third" }, { id: "third-2", name: "Middle third" }, { id: "third-3", name: "Right third" }], (v) => (s.slot = v)));
+  const account = () => field("Account", pick(s.account || "", S.accounts.map((a) => ({ id: a.id, name: a.name, about: `${siteName(a)}, ${a.plan}` })), (v) => { s.account = v; if (s.kind === "signin" && !s.window) s.window = S.accounts.find((a) => a.id === v).name; draw(); }, { place: S.accounts.length ? "Choose" : "Add one on the Accounts page" }));
+  const kind = field("Step", pick(s.kind, Object.entries(KINDS).map(([id, [name, about]]) => ({ id, name, about })), (v) => { for (const k of Object.keys(s)) if (!["kind", "window", "text", "note", "who"].includes(k)) delete s[k]; s.kind = v; if (v === "open" || v === "signin") s.slot = "as_is"; if (v === "wait") s.seconds = 5; if (v === "copy") s.what = "selection"; draw(); }));
   return [kind, ...({
     open: () => [text("What", "what", "chatgpt.com, Notepad, Downloads..."), text("Call this window", "window", "Example: Notes", { max: 60 }),
-      field("Place", pick(s.slot || "as_is", [{ id: "as_is", name: "Leave as it opens" }, { id: "auto", name: "Share the screen", about: "All windows with this choice, side by side" }, { id: "auto-left", name: "Share the left half" }, { id: "auto-right", name: "Share the right half" }, { id: "full", name: "Whole screen" }, { id: "left", name: "Left half" }, { id: "right", name: "Right half" }, { id: "top-left", name: "Top left quarter" }, { id: "top-right", name: "Top right quarter" }, { id: "bottom-left", name: "Bottom left quarter" }, { id: "bottom-right", name: "Bottom right quarter" }, { id: "third-1", name: "Left third" }, { id: "third-2", name: "Middle third" }, { id: "third-3", name: "Right third" }], (v) => (s.slot = v))),
+      placeField(),
       installed.length > 0 && field("Browser", pick(s.browser || "", [{ id: "", name: "Not a website" }, ...installed.map((x) => ({ id: x.id, name: x.name }))], (v) => { s.browser = v; s.profile = ""; draw(); })),
       s.browser && many(s) > 0 && profileField(browserOf(s), s.profile, (v) => (s.profile = v))],
     button: () => [win(), text("The button's name", "what", "Example: Log out", { max: 80 }), field("Or choose it", findButton((v) => { s.what = v; draw(); })), field("If there are more", pick(s.pick || "", [{ id: "", name: "The first" }, { id: "last", name: "The last" }], (v) => (s.pick = v))), tick("optional", "Go on if it isn't there")],
     popups: () => [win()],
+    signin: () => [account(), text("Call this window", "window", "Example: ChatGPT", { max: 60 }), placeField()], signout: () => [account(), win()],
     type: () => [win(), text("The box's name", "what", "Empty: where the cursor is", { max: 80 }), tick("enter", "Press Enter after"), text("Text", "text", "", { area: true, wide: true })],
     send: () => [win("Which chat"), text("Question", "text", "", { area: true, wide: true })],
     read: () => [win("Which chat"), text("Save the answer as", "save", s.window || "Answer", { max: 60 }), field("What to take", pick(s.take || "", [{ id: "", name: "The whole answer" }, { id: "code", name: "Only the code" }], (v) => (s.take = v)))],
@@ -328,7 +340,7 @@ function drawAnswers() {
     if (!run) return right.replaceChildren(h("div", { class: "blank" }, h("h2", {}, "Answers come back here"), h("p", {}, past().length ? "Choose a task on the left to read what it brought back." : "When a task finishes, you read and copy its answers side by side."), !past().length && btn("Ask my chats", () => go("chats"), { ic: "messages-square", kind: "main-b" })));
     const open = OPEN.includes(run.status), id = run.id, names = [...run.order, ...(run.saved.Result && !run.order.includes("Result") ? ["Result"] : [])];
     right.replaceChildren(h("div", { class: "title" }, h("div", {}, h("h1", {}, run.name), h("p", { class: STATUS[run.status][1] }, STATUS[run.status][0] + (run.error ? ": " + run.error : ""))),
-      open && btn("Stop", async () => { await ask("stop", id); await refresh(); }, { ic: "square" }), ["failed", "stopped"].includes(run.status) && btn("Go on from this step", () => again(false), { kind: "main-b", ic: "play" }),
+      run.status === "sleeping" && btn("Try now", async () => { await ask("wake_now", id); await refresh(); }, { ic: "play", kind: "main-b" }), open && btn("Stop", async () => { await ask("stop", id); await refresh(); }, { ic: "square" }), ["failed", "stopped"].includes(run.status) && btn("Go on from this step", () => again(false), { kind: "main-b", ic: "play" }),
       !open && btn("Do it all again", () => again(true), { ic: "refresh-cw" }), run.way?.length > 0 && run.status === "done" && !run.learned && btn("Remember this way", async () => { await keepWay(id); seen = ""; redraw(); }, { ic: "brain" }), run.order.length > 0 && btn("Save as a file", async () => { const r = await ask("export", id); if (r.ok && r.path) toast("Saved: " + r.path); }, { ic: "save" }),
       !open && btn("Delete", async () => { if (!(await ask("delete_run", id)).ok) return; openRun = ""; await refresh(); toast("Deleted.", "good", { name: "Bring it back", run: async () => { await ask("restore_run", id); await refresh(); } }); }, { ic: "trash-2" })),
     names.length > 0 && h("div", { class: "answers" }, names.map((n) => h("article", { class: "answer" }, h("header", {}, h("h3", {}, n), btn("Copy", async () => { if ((await ask("copy_text", run.saved[n])).ok) toast("Copied."); }, { ic: "copy", small: true })), h("pre", { tabindex: "0" }, run.saved[n])))),
@@ -341,6 +353,73 @@ function drawAnswers() {
     S.old_results && h("div", { class: "in-pad", style: "padding-top:12px" }, btn("Answers from the old version", () => ask("open_folder", "old"), { small: true })));
   redraw();
   return [h("div", { class: "split" }, left, right)];
+}
+
+// ------------------------------------------------------------------ Accounts
+const ACCOUNT_SITES = { chatgpt: ["ChatGPT", "https://chatgpt.com/"], claude: ["Claude", "https://claude.ai/new"], gemini: ["Gemini", "https://gemini.google.com/app"], other: ["Another site", ""] };
+const siteName = (a) => (a.site === "other" ? hostOf(a.url) : ACCOUNT_SITES[a.site][0]);
+const when = (t) => { const d = new Date(t * 1000), same = d.toDateString() === new Date().toDateString(); return d.toLocaleString([], same ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" }); };
+const busyUntil = (a) => Math.max(0, (a.ready_at || 0) - Date.now() / 1000);
+const readyText = (a) => (busyUntil(a) > 0 ? `Ready ${a.ready_about ? "about " : "at "}${when(a.ready_at)}, ${span(Math.ceil(busyUntil(a) / 60) * 60).replace(/ 0 (s|min)$/, "")} left` : a.limited_at && !a.ready_at ? "Used up. No time is known" : a.limited_at ? "Should be ready again" : "Ready");
+let editing = null, timing = "";
+function drawAccounts() {
+  const box = h("div", { class: "flow accounts" });
+  const draw = () => {
+    const rows = S.accounts.map((a) => (editing?.id === a.id ? accountForm(draw) : accountCard(a, draw)));
+    box.replaceChildren(...rows, editing && !editing.id ? accountForm(draw) : h("button", { class: "seat add", onclick: () => { editing = { name: "", site: "chatgpt", email: "", plan: "free", browser: S.settings.browser || installed[0]?.id || "", profile: "", url: "" }; draw(); } }, icon("plus"), "Add an account"));
+  };
+  let seen = "";
+  live.push(() => { const now = JSON.stringify([S.accounts, Math.floor(Date.now() / 30000)]); if (now !== seen) { const typing = box.contains(document.activeElement) && document.activeElement.matches("input"); if (typing) return; seen = now; draw(); } });
+  ask("browsers").then((r) => { installed = r.browsers || []; draw(); });
+  draw();
+  return [h("div", { class: "title" }, h("div", {}, h("h1", {}, "Accounts"), h("p", { class: "hint" }, "Add as many as you have. I never ask for a password: you sign in once, and I use it from then on."))), box];
+}
+function accountCard(a, draw) {
+  const b = installed.find((x) => x.id === a.browser), p = b?.profiles.find((x) => x.folder === a.profile), left = busyUntil(a), twin = S.accounts.some((x) => x.id !== a.id && x.site === a.site && (x.url || "") === (a.url || "") && x.browser === a.browser && x.profile === a.profile);
+  const timer = async (m, words = "") => { const r = await ask("set_timer", a.id, m, words); if (r.ok) { timing = ""; await refresh(); toast(m || words ? `I tell you when ${a.name} should be ready.` : `${a.name} is marked ready.`); } };
+  const words = timing === a.id && input("", () => {}, { place: "3:40 PM, Monday 9 AM, in 2 hours", max: 60 });
+  if (words) { words.addEventListener("keydown", (e) => { if (e.key === "Enter") timer(0, words.value); }); setTimeout(() => words.focus()); }
+  const set = btn("Timer", () => menu(set, [{ id: "0", name: "Ready now" }, { id: "words", name: "Type the time", about: "As the site says it" }, ...[[60, "1 hour"], [120, "2 hours"], [180, "3 hours"], [300, "5 hours"], [1440, "1 day"], [10080, "1 week"]].map(([m, n]) => ({ id: String(m), name: "In " + n }))], "", (v) => { if (v === "words") { timing = a.id; draw(); } else timer(+v); }), { ic: "clock", small: true });
+  const go2 = async (what) => { const r = await ask("start_account", a.id, what); if (r.ok) await added(r.id); };
+  return h("section", { class: "seat acc" }, h("header", {}, h("h3", {}, a.name), h("span", { class: "plan" }, a.plan === "paid" ? "Paid" : "Free"), btn("", () => { editing = { ...a }; draw(); }, { ic: "pencil", title: `Change ${a.name}` }),
+        btn("", async () => { await ask("delete_account", a.id); await refresh(); draw(); toast(`Deleted ${a.name}.`, "good", { name: "Bring it back", run: async () => { await ask("restore_account", a.id); await refresh(); } }); }, { ic: "trash-2", title: `Delete ${a.name}` })),
+    h("div", {}, h("div", { class: "ready " + (left > 0 || (a.limited_at && !a.ready_at) ? "wait" : "good") }, icon(left > 0 ? "clock" : "check"), h("b", {}, readyText(a))), left > 0 && a.limit_said && h("p", { class: "hint" }, `It said: ${a.limit_said}`),
+      h("p", { class: "facts" }, h("b", {}, siteName(a)), a.email && h("span", {}, a.email), h("span", {}, `${b?.name || "Usual browser"}, ${p?.name || "last used profile"}`), a.signed_in && h("span", { class: "good" }, "Signed in there now")), a.note && h("p", { class: "hint" }, a.note),
+      twin && h("p", { class: "hint" }, "Shares its profile with another account, so I sign in and out to change. A profile of its own is faster and safer."),
+      words && field("When is it ready again", words), words && h("div", { class: "row" }, btn("Set", () => timer(0, words.value), { small: true, kind: "main-b" }), btn("Cancel", () => { timing = ""; draw(); }, { small: true })),
+      h("div", { class: "row" }, btn("Sign in", () => go2("signin"), { ic: "log-in", small: true }), a.site !== "gemini" && btn("Sign out", () => go2("signout"), { ic: "log-out", small: true }), set)));
+}
+function accountForm(draw) {
+  const e = editing, b = installed.find((x) => x.id === e.browser), name = input(e.name, (v) => (e.name = v), { place: "Example: Claude work", max: 60 });
+  const save = async () => { if (!e.name.trim()) return wrong(name, "Give the account a name."); const r = await ask("save_account", e); if (!r.ok) return; editing = null; await refresh(); draw(); toast("Saved."); };
+  return h("section", { class: "seat acc form" }, h("header", {}, h("h3", {}, e.id ? "Change account" : "New account")), h("div", {}, field("Name", name),
+    field("Site", pick(e.site, Object.entries(ACCOUNT_SITES).map(([id, x]) => ({ id, name: x[0] })), (v) => { e.site = v; draw(); })), e.site === "other" && field("Web address", input(e.url, (v) => (e.url = v), { place: "https://...", max: 400 })),
+    field("Gmail or other email", input(e.email, (v) => (e.email = v), { place: "name@gmail.com", max: 120 })), field("Plan", pick(e.plan, [{ id: "free", name: "Free" }, { id: "paid", name: "Paid" }], (v) => (e.plan = v))),
+    field("Browser", pick(e.browser, installed.map((x) => ({ id: x.id, name: x.name })), (v) => { e.browser = v; e.profile = ""; draw(); }, { place: "Usual browser" })), b?.profiles.length > 0 && profileField(b, e.profile, (v) => (e.profile = v)),
+    field("Note for yourself", input(e.note, (v) => (e.note = v), { place: "Example: for simple jobs", max: 300 })), h("div", { class: "row end" }, btn("Cancel", () => { editing = null; draw(); }), btn("Save", save, { kind: "main-b", ic: "save" }))));
+}
+
+// ------------------------------------------------------------------ Laptop
+function drawLaptop() {
+  const top = h("section", { class: "panel lap" }), list = h("section", { class: "card" }), disk = h("section", { class: "card" });
+  let gone = false;
+  const meter = (name, pct, text) => h("div", { class: "meter" + (pct >= 90 ? " bad" : pct >= 75 ? " wait" : "") }, h("span", {}, name), h("b", {}, pct == null ? "\u2013" : `${pct}%`), bar((pct || 0) / 100), h("small", {}, text));
+  const look = async () => {
+    const r = await ask("laptop"); if (gone || !r.ok) return;
+    top.replaceChildren(h("div", { class: "head" }, h("div", { class: "grow" }, h("h1", { class: r.tone }, r.word), h("p", {}, r.why))), h("div", { class: "meters" }, meter("Processor", r.cpu, "all programs together"), meter("Memory", r.memory, `${gb(r.memory_used)} of ${gb(r.memory_total)}`), meter("Graphics chip", r.graphics, r.graphics == null ? "Windows gives no number" : "the AI brain and videos"), meter("Disk", r.disk, `${gb(r.disk_free)} free`)));
+    const most = Math.max(...r.programs.map((g) => g.memory), 1);
+    list.replaceChildren(h("div", { class: "row" }, h("h2", { class: "grow" }, "What is running, heaviest first"), h("span", { class: "hint" }, "I only look. I close nothing.")), h("div", { class: "progs" }, h("div", { class: "prog-row cap" }, h("span", {}, "Program"), h("span", {}, "Processor"), h("span", {}, "Memory")),
+      r.programs.map((g) => h("div", { class: "prog-row" + (g.mine ? " mine" : "") }, h("span", {}, g.name, h("small", {}, `${g.count} ${g.count === 1 ? "part" : "parts"}`)), h("b", {}, g.cpu.toFixed(g.cpu < 10 ? 1 : 0) + "%"), h("b", {}, gb(g.memory)), h("i", { style: `width:${Math.max(1, (g.memory * 100) / most)}%` })))));
+  };
+  const room = async () => {
+    const r = await ask("space"); if (gone || !r.ok) return;
+    const act = { models: btn("Choose", () => go("brain"), { small: true }), logs: btn("Empty", async () => { if ((await ask("clean_space", "logs")).ok) { await room(); toast("Emptied."); } }, { small: true }),
+      data: btn("Clear finished tasks", async () => { if (await confirmBox("Clear finished tasks?", "Finished and stopped tasks leave the list with their answers. Saved tasks and accounts stay. They are kept in the bin for 90 days.", "Clear") && (await ask("clean_space", "data")).ok) { await room(); await refresh(); toast("Cleared."); } }, { small: true }) };
+    disk.replaceChildren(h("h2", {}, "What this app takes on the disk"), h("div", {}, r.parts.map((p) => h("div", { class: "set" }, h("div", {}, h("b", {}, p.name), h("span", { class: "hint" }, gb(p.size))), act[p.id] || h("span")))), h("p", { class: "hint" }, "Pictures of your screen are never kept, so they take nothing."));
+  };
+  top.append(h("p", { class: "hint" }, "Looking...")); look(); setTimeout(() => !gone && look(), 900); room();
+  const tick = setInterval(() => { if (page !== "laptop" || !top.isConnected) { gone = true; clearInterval(tick); } else if (!asleep) look(); }, 2000);
+  return [top, h("div", { class: "cols lapcols" }, list, disk)];
 }
 
 // ------------------------------------------------------------------ AI brain
@@ -428,6 +507,7 @@ async function refresh() {
   S = r; full = r.full;
   document.documentElement.classList.toggle("calm", !!S.settings.calm);
   for (const run of runs()) if (run.ask && !pinged.has(run.id + run.ask.since)) { pinged.add(run.id + run.ask.since); if (page !== "desk") toast(`${run.name} needs you`, "wait", { name: "Show", run: () => go("desk") }); }
+  for (const n of S.news) if (!pinged.has("n" + n.t)) { pinged.add("n" + n.t); toast(n.text, "good", { name: "Accounts", run: () => go("accounts") }); }
   const now = JSON.stringify([waiting(), S.paused]);
   if (now !== topSeen) { topSeen = now; drawTop(); }
   redraw();

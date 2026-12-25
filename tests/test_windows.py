@@ -186,6 +186,30 @@ def test_a_job_shown_once_is_done_again(runner, desk, site):
     assert sum(w.title.lower().startswith("results fern") for w in desk.windows()) == 2, "the person's window and the agent's own"
 
 
+def test_signing_in_and_changing_accounts_on_a_real_page(runner, desk, site):
+    """A test site with a corner menu, a Google button and Google's list, in real Edge."""
+    one, two = (runner.accounts.save({"name": n, "site": "other", "url": f"{site}/login.html", "email": e, "browser": "edge"})
+                for n, e in (("First", "first@example.com"), ("Second", "second@example.com")))
+    run = finish(runner, runner.add("accounts", [{"kind": "signin", "account": one["id"], "window": "A"}, {"kind": "signin", "account": two["id"], "window": "A"}]))
+    log = [x["text"] for x in run["log"]]
+    assert "First is signed in" in log and "Signed out of First" in log and "Second is signed in" in log, log
+    win = desk.foreground()
+    assert "Hello second" in desk.page_text(win.hwnd)
+    picture("accounts")
+
+
+def test_the_laptop_is_read(desk):
+    from nyenz_agent.laptop import Laptop, space
+
+    lap = Laptop()
+    lap.look()
+    time.sleep(1)
+    started = time.monotonic()
+    now = lap.look()
+    print(round(time.monotonic() - started, 2), "s", {k: v for k, v in now.items() if k != "programs"}, now["programs"][:5], space())
+    assert any(g["name"] == "Microsoft Edge" for g in now["programs"]) and time.monotonic() - started < 2
+
+
 def test_browser_opens_without_an_address_and_profiles_are_read(runner, desk):
     edge = next(b for b in desk.browsers() if b["id"] == "edge")
     print(edge)

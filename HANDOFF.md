@@ -40,19 +40,19 @@ Done in 1.3: checked actions and Enter, status bar, handing steps over, Copy but
 
 Done in 1.4: Show me once, Remember this way, tasks started by their words.
 
-**1.5**
-- Account list: name, site, browser profile, "signs in with" Google account, free or paid. No passwords.
-- Preset steps: Sign in (Continue with Google, choose the account, check the name), Sign out, Switch account, Ask in a new chat. First check "already signed in to the right account? Skip". ChatGPT first, then Claude; Gemini switches accounts, it never signs out, because that signs the whole profile out of Google. Passwords, codes and human checks are always his.
-- Limit timers: read the reset time a site shows, keep the clock time, remind him (also after a restart). Never hop between free accounts to get around a limit; offer waiting, his paid account or another service.
-- Laptop tab: processor, memory, graphics, disk, programs heaviest first in plain words, and the space this app uses. Looks only; closes nothing by itself.
+Done in 1.5: Accounts (`accounts.py`, one card per site), Sign in / Sign out steps, limit timers, Laptop page (`laptop.py`).
+How signing in is made likely to work: a profile per account needs no signing in at all; a shared one goes menu, then the site's sign-out page, then the person. Gemini opens with `?authuser=gmail` and never signs out. Never hop between free accounts to get around a limit.
+
+**1.6**
 - Copy from a side panel (Claude artifacts), uploading and saving files.
-- Collect whichever chat finishes first; do another task while one waits.
+- Another task while one waits for a chat. Pressing without moving the mouse. Learning from "I did it".
+
+**1.7**
+- Talking to it (speech to text on the laptop).
 
 **Later**
-- Learn from "I did it": watch what he does when he takes over a failed step, and offer to keep it.
-- Pressing through UI Automation without moving the mouse; a countdown before it takes the mouse.
-- Talking to it (speech to text on the laptop). Optional bigger brain (Qwen 3.5 9B).
-- First real job: carry one Nyenz Auto-Edit prompt to Claude and paste the answer back.
+- Optional bigger brain (Qwen 3.5 9B).
+- After his own test of everything, the first real job: carry one Nyenz Auto-Edit prompt to Claude and paste the answer back.
 
 ## Shipping a change
 

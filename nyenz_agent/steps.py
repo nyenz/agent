@@ -7,7 +7,7 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import agent, care
+from . import accounts, agent, care
 from .desktop.base import DesktopError, StopRun, Win
 from .reading import (
     AnswerWatch,
@@ -19,13 +19,14 @@ from .reading import (
     is_retry_button,
     is_stop_button,
     limit_message,
+    new_limit,
     same_answer,
     sign_in_page,
 )
 from .store import data_dir, read_json, write_json
 
-KINDS = {"open", "send", "read", "paste", "press", "copy", "wait", "me", "do", "button", "popups", "type"}
-LIMITS = {"text": 50_000, "what": 500, "window": 60, "save": 60, "message": 500, "keys": 40, "browser": 20, "profile": 80, "slot": 14, "note": 400}
+KINDS = {"open", "send", "read", "paste", "press", "copy", "wait", "me", "do", "button", "popups", "type", "signin", "signout"}
+LIMITS = {"text": 50_000, "what": 500, "window": 60, "save": 60, "message": 500, "keys": 40, "browser": 20, "profile": 80, "slot": 14, "note": 400, "account": 80}
 FLAGS = ("enter", "optional", "ask")  # press Enter after; go on when the button isn't there; ask before doing it
 WORDS = {"who": {"me", "skip"}, "take": {"code"}, "pick": {"last"}}
 MAX_STEPS = 200
@@ -33,6 +34,14 @@ MAX_STEPS = 200
 
 class StepFailed(Exception):
     """Plain words for the person."""
+
+
+class LimitReached(StepFailed):
+    """The site's own limit for this account."""
+
+    def __init__(self, message: str, said: str, window: str) -> None:
+        super().__init__(message)
+        self.said, self.window = said, window
 
 
 def clean(steps: Any) -> list[dict]:
@@ -53,13 +62,15 @@ def clean(steps: Any) -> list[dict]:
         step.update({k: raw[k] for k, allowed in WORDS.items() if raw.get(k) in allowed})
         if raw["kind"] == "wait":
             step["seconds"] = max(1, min(86_400, int(raw.get("seconds") or 5)))
-        needed = {"open": "what", "send": "text", "paste": "text", "press": "keys", "do": "text", "me": "message", "button": "what", "type": "text"}.get(step["kind"])
+        needed = {"open": "what", "send": "text", "paste": "text", "press": "keys", "do": "text", "me": "message", "button": "what", "type": "text", "signin": "account", "signout": "account"}.get(step["kind"])  # noqa: E501
         if step["kind"] == "open" and not step.get("what") and step.get("browser"):
             step["what"] = "browser:"  # only the browser, with the chosen profile
         if needed and not step.get(needed):
             raise ValueError(f"Step {n} is not filled in yet.")
         if step["kind"] in {"send", "read"} and not step.get("window"):
             raise ValueError(f"Step {n}: choose which window.")
+        if isinstance(raw.get("after"), (int, float)):
+            step["after"] = raw["after"]  # not before this moment: a used-up account is ready again then
         if step["kind"] == "press":
             from .freefall.act.keys import parse_combo
 
@@ -99,6 +110,9 @@ def chat_steps(plan: dict) -> list[dict]:
         while name in names:
             name += f" {n}"
         names.append(name)
+        if chat.get("account"):
+            steps.append({"kind": "signin", "account": str(chat["account"]), "window": name, "slot": f"grid:{n}/{len(chats)}"})
+            continue
         url = str(chat.get("url") or "").strip()
         if not url:
             raise ValueError(f"{name}: fill in its web address.")
@@ -141,6 +155,7 @@ def describe(step: dict) -> str:
         "read": f"Wait for {step.get('window')}'s answer", "paste": f"Paste: {short(step.get('text', ''))}", "press": f"Press {step.get('keys')}",
         "copy": f"Copy and save as {step.get('save', 'Copied')}", "wait": f"Wait {step.get('seconds')} seconds", "me": f"Wait for you: {short(step.get('message', ''))}",
         "do": short(step.get("text", "")), "button": f"Press the button {short(step.get('what', ''))}", "popups": "Close pop-ups",
+        "signin": f"Sign in: {step.get('window') or 'the account'}", "signout": f"Sign out: {step.get('window') or 'the account'}",
         "type": f"Type {short(step.get('text', ''))}" + (f" in {short(step['what'])}" if step.get("what") else ""),
     }[k]
 
@@ -158,7 +173,7 @@ def need_window(ctx, label: str) -> Win:
     if win:
         return win
     for step in ctx.run["steps"]:
-        if step["kind"] == "open" and step.get("window") == label:
+        if step["kind"] in {"open", "signin"} and step.get("window") == label:
             ctx.log(f"Opening {label} again")
             return do_open(ctx, step)
     raise StepFailed(f'No step opens a window called "{label}".')
@@ -171,12 +186,45 @@ def bring(ctx, win: Win) -> Win:
     return ctx.desk.window(win.hwnd) or win
 
 
+def the_account(ctx, step: dict) -> dict:
+    a = ctx.accounts.get(step.get("account", ""))
+    if a is None:
+        raise StepFailed("That account is no longer on the Accounts page.")
+    return a
+
+
+def do_signin(ctx, step: dict) -> None:
+    """Open the account's page in its own browser profile and make sure the right account is in."""
+    a = the_account(ctx, step)
+    wait = (a.get("ready_at") or 0) - time.time()
+    if wait > 0:
+        ctx.log(f"{a['name']} is used up until about {time.strftime('%H:%M', time.localtime(a['ready_at']))}. I try anyway", "warn")
+    win = do_open(ctx, step)
+    ctx.sleep(1.5)
+    accounts.sign_in(ctx, win, a, ctx.accounts.sharing(a))
+
+
+def do_signout(ctx, step: dict) -> None:
+    a = the_account(ctx, step)
+    label = step.get("window", "")
+    win = need_window(ctx, label) if label else None
+    if win is None:
+        ctx.hold_for_person()
+        win = ctx.desk.open(accounts.address(a), a.get("browser") or ctx.settings["browser"], a.get("profile", ""))
+        ctx.sleep(2)
+    accounts.sign_out(ctx, win, a)
+
+
 def do_open(ctx, step: dict) -> Win:
     ctx.hold_for_person()
-    win = ctx.desk.open(fill(step["what"], ctx.saved), step.get("browser") or ctx.settings["browser"], step.get("profile", ""))
+    if step["kind"] == "signin":
+        a = the_account(ctx, step)
+        win = ctx.desk.open(accounts.address(a), a.get("browser") or ctx.settings["browser"], a.get("profile", ""))
+    else:
+        win = ctx.desk.open(fill(step["what"], ctx.saved), step.get("browser") or ctx.settings["browser"], step.get("profile", ""))
     slot = step.get("slot", "as_is")
     if slot.startswith("auto"):  # all windows with this choice share the screen (or that half) evenly
-        group = [s for s in ctx.run["steps"] if s["kind"] == "open" and s.get("slot") == slot]
+        group = [s for s in ctx.run["steps"] if s["kind"] in {"open", "signin"} and s.get("slot") == slot]
         half = {"auto-left": "@left", "auto-right": "@right"}.get(slot, "")
         slot = f"grid:{next(n for n, s in enumerate(group, 1) if s is step or s == step)}/{len(group)}{half}"
     if slot != "as_is":
@@ -274,8 +322,9 @@ def _left_the_box(ctx, win: Win, question: str) -> bool:
 
 # -------------------------------------------------------------------- waiting for an answer and taking it
 def _site(ctx, label: str) -> str:
-    step = next((s for s in ctx.run["steps"] if s["kind"] == "open" and s.get("window") == label), {})
-    return urlsplit(step.get("what", "")).netloc or label
+    step = next((s for s in ctx.run["steps"] if s["kind"] in {"open", "signin"} and s.get("window") == label), {})
+    a = ctx.accounts.get(step["account"]) if step.get("account") else None
+    return urlsplit(accounts.address(a) if a else step.get("what", "")).netloc or label
 
 
 def usual_time(site: str) -> float:
@@ -362,9 +411,9 @@ def do_read(ctx, step: dict) -> None:
             continue
         busy = any(is_stop_button(n) for n in names)
         if watch.feed(page, busy, time.monotonic()):
-            limit = limit_message(watch.answer)
+            limit = limit_message(watch.answer) or (new_limit(info["before"], page) if len(watch.answer) < 300 else "")
             if limit:
-                raise StepFailed(f'{label} says: "{limit}" This is the website\'s own limit for your account. Try again later.')
+                raise LimitReached(f'{label} says: "{limit}" This is the website\'s own limit for your account.', limit, label)
             if more < 5 and any(is_continue_button(n) for n in names) and _press(ctx, win, is_continue_button):
                 more += 1
                 ctx.log(f"{label} stopped halfway. I pressed Continue")
@@ -380,6 +429,8 @@ def do_read(ctx, step: dict) -> None:
             _learn_time(site, time.time() - sent_at)
             take(ctx, step, win, watch.answer)
             return
+        if not busy and not watch.answer and (limit := new_limit(info["before"], page)):
+            raise LimitReached(f'{label} says: "{limit}" This is the website\'s own limit for your account.', limit, label)
         if time.monotonic() > end:
             ctx.need_person("click", f"{label} is taking very long. When its answer is complete, press Continue and I take what is there.")
             text = AnswerWatch(info["before"], info["question"])
@@ -486,6 +537,10 @@ def do(ctx, step: dict) -> None:
             win = do_open(ctx, step)
             ctx.sleep(1.0)
             agent.look_for_person(ctx, ctx.desk.window(win.hwnd))
+        elif kind == "signin":
+            do_signin(ctx, step)
+        elif kind == "signout":
+            do_signout(ctx, step)
         elif kind == "send":
             do_send(ctx, step)
         elif kind == "read":
@@ -562,7 +617,7 @@ def by_person(ctx, step: dict) -> None:
     """The person did this step. Keep what the next steps need from it."""
     label = step.get("window", "")
     front = agent.front_window(ctx)
-    if step["kind"] == "open" and label and front:
+    if step["kind"] in {"open", "signin"} and label and front:
         ctx.windows[label] = front.hwnd
     elif step["kind"] == "send":
         ctx.run["sent"] = {**ctx.run.get("sent", {}), label: {"before": "", "question": fill(step["text"], ctx.saved), "at": time.time()}}

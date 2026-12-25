@@ -14,7 +14,7 @@ def probe(window, quit_all) -> None:
         end = time.monotonic() + 60
         while time.monotonic() < end and not window.evaluate_js("!!window.nyenzReady"):
             time.sleep(0.5)
-        for name in ("desk", "chats", "tasks", "answers", "brain", "settings"):
+        for name in ("desk", "chats", "tasks", "answers", "accounts", "brain", "laptop", "settings"):
             window.evaluate_js(f"go('{name}')")
             time.sleep(1.2)
             seen["pages"].append(window.evaluate_js(
