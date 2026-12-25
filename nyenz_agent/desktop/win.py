@@ -97,15 +97,6 @@ ROLES = {T_BUTTON: "AXButton", T_CHECK: "AXCheckBox", T_COMBO: "AXComboBox", T_E
          T_LISTITEM: "AXRow", T_MENUITEM: "AXMenuItem", T_RADIO: "AXRadioButton", T_TABITEM: "AXTab", T_TREEITEM: "AXRow",
          T_SPLIT: "AXMenuButton", T_SLIDER: "AXSlider", T_DOC: "AXTextArea"}
 PATTERN_TEXT = 10014
-
-
-class MonitorInfo(ctypes.Structure):
-    _fields_ = [("size", wintypes.DWORD), ("screen", wintypes.RECT), ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
-
-
-user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
-user32.MonitorFromWindow.restype = wintypes.HMONITOR
-user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MonitorInfo)]
 SHELL = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow"}
 user32.WindowFromPoint.argtypes = [wintypes.POINT]
 user32.WindowFromPoint.restype = wintypes.HWND
@@ -257,7 +248,7 @@ class WindowsDesktop:
         info = MonitorInfo(ctypes.sizeof(MonitorInfo))
         if not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
             return
-        left, top, right, bottom = info.work.left, info.work.top, info.work.right, info.work.bottom
+        left, top, right, bottom = info.rcWork.left, info.rcWork.top, info.rcWork.right, info.rcWork.bottom
         edge = 12  # Windows' own invisible frame around a window
         if win.x >= left - edge and win.y >= top - edge and win.x + win.w <= right + edge and win.y + win.h <= bottom + edge:
             return
