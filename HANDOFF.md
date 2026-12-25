@@ -45,8 +45,10 @@ How signing in is made likely to work: a profile per account needs no signing in
 
 Done in 1.6 (1.5 was never published by itself): tasks side by side (`Runner.take` / `let_go` and `ctx.away()`: only the task that has the screen may click or type), quiet presses (`press_quietly`), attach / download / save as a file, side panel, "Remember what I did" (`Runner._keep_how`, `Api.keep_mine`).
 
-**1.7**
-- Talking to it (speech to text on the laptop).
+Done in 1.7: talking to it (`voice.py`, whisper.cpp through `pywhispercpp`, run as `NyenzAgent.exe --write-down` so its memory is free again at once). No test machine has a microphone, so the microphone itself is only tested by him.
+
+**Now**
+- His own test of everything on his laptop. Never tested here: Brave, the real ChatGPT / Claude / Gemini pages (their menus and sign-out pages), his microphone.
 
 **Later**
 - Optional bigger brain (Qwen 3.5 9B).

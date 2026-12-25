@@ -15,7 +15,7 @@ import time
 import webbrowser
 from pathlib import Path
 
-from . import APP_NAME, __version__, accounts, keys, laptop, learn, speedtest, updater
+from . import APP_NAME, __version__, accounts, keys, laptop, learn, speedtest, updater, voice
 from . import steps as steps_mod
 from .brains import ONLINE, BrainError, Brains
 from .desktop import autostart
@@ -56,6 +56,7 @@ class Api:
         self._tasks.empty_old()
         self._recorder: learn.Recorder | None = None
         self._laptop = laptop.Laptop()
+        self._voice = voice.Voice(self._runner.bump)
         self._news: list[dict] = []  # accounts that became ready, for the window
         threading.Thread(target=self._timer_loop, name="timers", daemon=True).start()
         self._scan = desk.browsers  # the browsers and profiles on this computer
@@ -109,7 +110,7 @@ class Api:
                 "online": [{"id": k, "name": v["name"], "company": v["company"], "has_key": bool(keys.load(k)),
                             "resting": max(0, round(self._brains.online[k].resting_until - time.time()))} for k, v in ONLINE.items()],
                 "brain": self._brain_line(), "warning": r.input_warning, "went_back": self._went_back, "desk": self._desk() if with_desk else r._desk_seen[1],
-                "accounts": r.accounts.all(), "news": self._news[-5:], "full": self._full_note(),
+                "voice": self._voice.status(), "accounts": r.accounts.all(), "news": self._news[-5:], "full": self._full_note(),
                 "recording": {"steps": [steps_mod.describe(s) for s in self._recorder.steps]} if self._recorder else None,
                 "old_results": bool(old_results_dir())}
 
@@ -465,6 +466,23 @@ class Api:
             raise ValueError("Wait until the tasks are finished.")
         self._engine.remove(model)
 
+    # ------------------------------------------------------------ talking
+    @call
+    def voice(self, what):
+        """start | finish | cancel | get (download) | stop_get | remove"""
+        if what == "start":
+            self._voice.start()
+        elif what == "finish":
+            self._voice.finish()
+        elif what == "cancel":
+            self._voice.cancel()
+        elif what == "get":
+            self._voice.get()
+        elif what == "stop_get" and self._voice.download:
+            self._voice.download["stop"].set()
+        elif what == "remove":
+            self._voice.remove()
+
     @call
     def check_graphics(self):
         self._engine.devices = None
@@ -567,6 +585,7 @@ class Api:
         if self._recorder:
             self._recorder.stop()
         self._runner.close()
+        self._voice.cancel()
         self._engine.stop_download()
         self._engine.stop()
 

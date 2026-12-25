@@ -2,15 +2,19 @@
 import re
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_submodules, copy_metadata
 from PyInstaller.utils.win32.versioninfo import FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo
 
 ROOT = Path(SPECPATH).parent
-datas = [(str(ROOT / "nyenz_agent" / "ui"), "nyenz_agent/ui"), (str(ROOT / "nyenz_agent" / "freefall" / "LICENSE"), "licences/freefall"),
+datas = [*copy_metadata("pywhispercpp"), (str(ROOT / "nyenz_agent" / "ui"), "nyenz_agent/ui"), (str(ROOT / "nyenz_agent" / "freefall" / "LICENSE"), "licences/freefall"),
          (str(ROOT / "nyenz_agent" / "ui" / "fonts" / "LICENSE.txt"), "licences/fonts")]
-a = Analysis([str(ROOT / "app.py")], pathex=[str(ROOT)], datas=datas,
-             hiddenimports=["pystray._win32", "comtypes.stream", "clr", *collect_submodules("comtypes.gen"), *collect_submodules("nyenz_agent")],
-             excludes=["tkinter", "pytest", "ruff", "numpy", "PyQt5", "PyQt6", "PySide6", "gi"])
+# whisper's own DLLs lie loose beside its module and must stay beside it
+import _pywhispercpp
+hear = [(str(p), ".") for p in Path(_pywhispercpp.__file__).parent.glob("*.dll") if p.name.startswith(("ggml", "whisper", "vcomp140-", "msvcp140-"))]
+assert len(hear) >= 4, hear
+a = Analysis([str(ROOT / "app.py")], pathex=[str(ROOT)], datas=datas, binaries=hear,
+             hiddenimports=["pystray._win32", "comtypes.stream", "clr", "_pywhispercpp", *collect_submodules("comtypes.gen"), *collect_submodules("nyenz_agent")],
+             excludes=["tkinter", "pytest", "ruff", "PyQt5", "PyQt6", "PySide6", "gi"])
 pyz = PYZ(a.pure)
 # the name Windows shows in Task Manager and in the list of apps that start with it
 ver = re.search(r'__version__ = "([^"]+)"', (ROOT / "nyenz_agent" / "__init__.py").read_text(encoding="utf-8"))[1]
