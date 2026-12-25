@@ -45,7 +45,7 @@ def app(home):
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
         page.goto(f"http://127.0.0.1:{httpd.server_port}/")
-        page.wait_for_function("window.nyenzReady")
+        wait_for(lambda: page.evaluate("!!window.nyenzReady"))  # not wait_for_function: the page rightly forbids eval
         yield page, api, desk
         browser.close()
         assert errors == []
