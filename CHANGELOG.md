@@ -2,6 +2,17 @@
 
 All notable changes. Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.4.0] - 2026-12-25
+
+### Added
+- **Show me once** (Saved tasks): do a job yourself while the app watches. It writes the steps: windows, web pages with their browser profile, buttons by name, text, copying and pasting. You look through them, give a name and save. It never reads passwords; those become a step you do yourself.
+- **Remember this way**: when the brain finished a new job, keep how it did it. Next time the same words use those steps, without thinking.
+- Write the name of a saved task, or the other words you gave it, in the bar at the bottom to start it.
+- New step: **Type in a box**, by the box's name. Copy can take what a Copy button copied. Press a button can take the last one of several.
+
+### Fixed
+- After Enter the app also looks at the text of the page, and it never sends a second time by itself.
+
 ## [1.3.0] - 2026-12-25
 
 ### Added

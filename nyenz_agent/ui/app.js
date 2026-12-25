@@ -27,8 +27,8 @@ const STATUS = {
   queued: ["In line", "wait"], running: ["Working", "good"], needs_you: ["Needs you", "wait"], parked: ["Waiting for you", "wait"],
   done: ["Finished", "good"], failed: ["Stopped by a problem", "bad"], stopped: ["Stopped", "quiet"],
 };
-const STEP_ICON = { open: "app-window", send: "send", read: "message-square-text", paste: "clipboard-paste", press: "keyboard", copy: "copy", wait: "clock", me: "hand", do: "sparkles", button: "mouse-pointer-2", popups: "x" };
-const STEP_WORD = { open: "Open", send: "Ask", read: "Wait for answer", paste: "Paste", press: "Press keys", copy: "Copy", wait: "Wait", me: "Your turn", do: "Do", button: "Press button", popups: "Close pop-ups" };
+const STEP_ICON = { open: "app-window", send: "send", read: "message-square-text", paste: "clipboard-paste", press: "keyboard", copy: "copy", wait: "clock", me: "hand", do: "sparkles", button: "mouse-pointer-2", popups: "x", type: "pencil" };
+const STEP_WORD = { open: "Open", send: "Ask", read: "Wait for answer", paste: "Paste", press: "Press keys", copy: "Copy", wait: "Wait", me: "Your turn", do: "Do", button: "Press button", popups: "Close pop-ups", type: "Type" };
 const OPEN = ["queued", "running", "needs_you", "parked"];
 const runs = () => S.runs;
 const waiting = () => runs().filter((r) => r.ask).length;
@@ -55,11 +55,12 @@ let statusSeen = "";
 function nowLine() {
   const r = nowRun(), wait = asks()[0], line = runs().filter((x) => x.status === "queued").length, now = Date.now() / 1000;
   const more = line ? `${line} more in line` : "";
+  if (S.recording) { const n = S.recording.steps.length; return { tone: "bad", ic: "circle-dot", head: "Watching you", what: n ? `${n} ${n === 1 ? "step" : "steps"} so far. Last: ${S.recording.steps.at(-1)}` : "Do the job once, the way you always do it", act: ["I am done", "watched"] }; }
   if (wait && (!r || r.id === wait.id)) return { tone: "wait", ic: "hand", head: "Waiting for you", what: `${wait.name}: ${wait.ask.message}`, time: span(now - wait.ask.since), act: page === "desk" ? null : ["Show", "desk"] };
   if (S.paused) return { tone: "wait", ic: "pause", head: "Paused", what: r ? `${r.name}, at step ${Math.min(r.at + 1, r.total)} of ${r.total}` : line ? `${line} ${line === 1 ? "task waits" : "tasks wait"} until you press Go on` : "New tasks wait until you press Go on", act: ["Go on", "go"] };
   if (r) { const held = /^(You are using|The laptop is locked)/.test(r.now); return { tone: held ? "wait" : "good", ic: held ? "hand" : "", head: held ? "Waiting" : "Working", what: `Step ${Math.min(r.at + 1, r.total)} of ${r.total}: ${r.now && r.now !== "Working" ? r.now : full?.labels?.[r.at] || r.name}`, time: span(now - (r.step_since || now)) + (more ? ` \u00b7 ${more}` : ""), act: ["Stop", "stop"] }; }
   const last = runs().filter((x) => x.ended && now - x.ended < 900 && !OPEN.includes(x.status)).sort((a, b) => b.ended - a.ended)[0];
-  if (last) return { tone: last.status === "done" ? "good" : last.status === "failed" ? "bad" : "", ic: last.status === "done" ? "check" : "square", head: last.status === "done" ? "Finished" : "Stopped", what: last.name + (last.error ? ": " + last.error : ""), act: ["Open", "answers", last.id] };
+  if (last) return { tone: last.status === "done" ? "good" : last.status === "failed" ? "bad" : "", ic: last.status === "done" ? "check" : "square", head: last.status === "done" ? "Finished" : "Stopped", what: last.name + (last.error ? ": " + last.error : ""), act: last.can_learn && !last.learned ? ["Remember this way", "keep", last.id] : ["Open", "answers", last.id] };
   return { tone: "", ic: "circle-help", head: "Ready", what: S.brain.ready ? "Write a task below" : "Write a task below. For more than simple commands, download a brain on the AI brain page" };
 }
 function drawStatus() {
@@ -70,10 +71,22 @@ function drawStatus() {
   if (same && old) { old.textContent = n.time || ""; return; } // only the clock moved: the buttons stay as they are
   box.dataset.key = JSON.stringify({ ...n, time: 0 });
   box.className = "status " + n.tone;
-  const run = { desk: () => go("desk"), answers: () => { openRun = n.act[2]; go("answers"); }, go: async () => { await ask("pause", false); await refresh(); }, stop: async () => { const r = nowRun(); if (r) await ask("stop", r.id); await refresh(); } };
+  const run = { watched: stopWatching, keep: () => keepWay(n.act[2]), desk: () => go("desk"), answers: () => { openRun = n.act[2]; go("answers"); }, go: async () => { await ask("pause", false); await refresh(); }, stop: async () => { const r = nowRun(); if (r) await ask("stop", r.id); await refresh(); } };
   box.replaceChildren(...[n.ic ? icon(n.ic) : h("i", { class: "live" }), h("b", {}, n.head), h("span", { class: "what" }, n.what), h("span", { class: "mono" }, n.time || ""),
     n.act && btn(n.act[0], run[n.act[1]], { small: true, kind: n.tone === "wait" ? "main-b" : "", title: null })].filter(Boolean));
 }
+
+// ------------------------------------------------------------------ learning a job
+async function keepWay(id) { const r = await ask("remember", id); if (!r.ok) return; await refresh(); toast("Remembered. The same words now do it without thinking.", "good", { name: "See the steps", run: () => { wantTask = r.task.id; go("tasks"); } }); }
+async function watch() { if ((await ask("record")).ok) await refresh(); }
+async function stopWatching() {
+  const r = await ask("stop_record"); await refresh();
+  if (!r.ok) return;
+  if (!r.steps.length) return toast("I saw nothing I can repeat. Start again and do the job in another window.", "wait");
+  draft = { name: "", steps: r.steps }; savedCopy = ""; if (page !== "tasks") go("tasks"); else openDraft?.();
+  toast(`I learned ${r.steps.length} steps. Look through them, give them a name and save.`);
+}
+let wantTask = "", openDraft = null;
 
 // ------------------------------------------------------------------ the command bar, on every page
 function drawCommand() {
@@ -82,16 +95,16 @@ function drawCommand() {
   const start = async () => {
     if (!box.value.trim()) return wrong(box, "Write what I should do first.");
     const r = await ask("start_task", box.value);
-    if (r.ok) { box.value = ""; fit(); await added(r.id); }
+    if (r.ok) { box.value = ""; fit(); await added(r.id, r.known); }
   };
   box.addEventListener("input", () => { fit(); if (box.classList.contains("wrong")) { box.classList.remove("wrong"); document.querySelectorAll(".toast.bad").forEach((t) => t.remove()); } });
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); start(); } });
   $("#command").replaceChildren(h("div", { class: "say" }, icon("mouse-pointer-2"), box), btn("Do it", start, { kind: "main-b", ic: "play" }));
 }
 let lineTab = "open";
-async function added(id) {
+async function added(id, known) {
   lit = id; lineTab = "open"; await refresh(); if (page !== "desk") go("desk"); else redraw();
-  S.paused ? toast("Kept in line. I am paused, so nothing starts yet.", "wait", { name: "Go on", run: async () => { await ask("pause", false); await refresh(); } }) : toast(S.current && S.current !== id ? "Added to the line." : "Starting.");
+  S.paused ? toast("Kept in line. I am paused, so nothing starts yet.", "wait", { name: "Go on", run: async () => { await ask("pause", false); await refresh(); } }) : toast(known ? `I know this one: ${known}.` : S.current && S.current !== id ? "Added to the line." : "Starting.");
   setTimeout(() => { if (lit === id) { lit = ""; redraw(); } }, 3500);
 }
 
@@ -227,33 +240,45 @@ function seat(c, i, draw, next, lastOne) {
 const KINDS = {
   do: ["Do something (AI)", "Say it in your own words"], open: ["Open", "A website, app or folder"], send: ["Ask a chat", "Paste a question and send it"], read: ["Wait for the answer", "Save what the chat answers"],
   button: ["Press a button", "By its name, such as Log out"], popups: ["Close pop-ups", "Not now, No thanks, Reject all"],
+  type: ["Type in a box", "By its name, such as Search"],
   copy: ["Copy", "Save selected text"], paste: ["Paste text", "Where the cursor is"], press: ["Press keys", "Such as ctrl+t"], wait: ["Wait", "Some seconds"], me: ["Wait for me", "I do something myself"],
 };
 let draft = null, savedCopy = "";
-const fresh = () => ({ name: "", steps: [{ kind: "open", what: "", window: "", slot: "as_is" }] });
+const fresh = () => ({ name: "", says: "", steps: [{ kind: "open", what: "", window: "", slot: "as_is" }] });
 const changed = () => draft && JSON.stringify(draft) !== savedCopy;
 const mayLeave = async () => !changed() || confirmBox("Leave without saving?", "The changes you made to this task will be lost.", "Leave");
 function drawTasks() {
   const box = h("div", { class: "split" });
   let list = [];
   const edit = (t) => { draft = t && structuredClone(t); savedCopy = JSON.stringify(draft); draw(); };
-  const load = async () => { installed = (await ask("browsers")).browsers || []; list = (await ask("tasks")).tasks || []; draw(); };
+  const load = async () => { installed = (await ask("browsers")).browsers || []; list = (await ask("tasks")).tasks || []; const t = list.find((x) => x.id === wantTask); wantTask = ""; t ? edit(t) : draw(); };
+  openDraft = () => draw();
   const draw = () => box.replaceChildren(
-    h("aside", { class: "rail" }, h("header", {}, h("h1", {}, "Saved tasks"), btn("New", async () => { if (await mayLeave()) edit(fresh()); }, { ic: "plus", small: true, kind: "main-b" })),
+    h("aside", { class: "rail" }, h("header", {}, h("h1", { class: "grow" }, "Saved tasks"), btn("New", async () => { if (await mayLeave()) edit(fresh()); }, { ic: "plus", small: true, kind: "main-b" })),
+      h("div", { class: "in-pad" }, btn("Show me once", async () => { if (await mayLeave()) { draft = null; draw(); await watch(); } }, { ic: "circle-dot" })),
       h("div", { class: "scroll" }, list.length ? list.map((t) => h("button", { class: "item" + (draft?.id === t.id ? " on" : ""), onclick: async () => { if (draft?.id !== t.id && (await mayLeave())) edit(t); } }, h("b", {}, t.name), h("small", {}, `${t.steps.length} ${t.steps.length === 1 ? "step" : "steps"}`))) : h("p", { class: "empty" }, "No saved tasks yet."))),
-    h("div", { class: "pane" }, draft ? editor(draw, load, edit) : h("div", { class: "blank" }, h("h2", {}, "Build a task once, start it with one press"), h("p", {}, "Put the steps under each other: open, paste, press, ask a chat, or say it in your own words."), btn("New task", () => edit(fresh()), { ic: "plus", kind: "main-b" }))));
+    h("div", { class: "pane" }, draft ? editor(draw, load, edit) : h("div", { class: "blank" }, h("h2", {}, "Build a task once, start it with one press"), h("p", {}, "Put the steps under each other: open, paste, press, ask a chat, or say it in your own words."), h("div", { class: "row" }, btn("New task", () => edit(fresh()), { ic: "plus", kind: "main-b" }), btn("Show me once", watch, { ic: "circle-dot" })))));
+  let was = null;
+  const watching = part(() => S.recording, () => { const on = !!S.recording; if (was !== null && was !== on) box.style.display = on ? "none" : ""; if (was === null && on) box.style.display = "none"; was = on; return on && watchPanel(); });
   load();
-  return [box];
+  return [watching, box];
+}
+function watchPanel() {
+  const steps = S.recording.steps;
+  return h("section", { class: "panel watch" }, h("div", { class: "head" }, h("i", { class: "live" }), h("div", { class: "grow" }, h("h1", {}, "I am watching"), h("p", { class: "hint" }, "Go to your other windows and do the job once, calmly. Come back here when it is finished.")), btn("I am done", stopWatching, { kind: "main-b", ic: "check" })),
+    steps.length ? h("ol", {}, steps.map((s, i) => h("li", {}, h("b", {}, i + 1), h("span", {}, s)))) : h("p", { class: "hint" }, "Your steps show here one by one."),
+    h("p", { class: "hint" }, "I never read passwords. A password box becomes a step that you do yourself."));
 }
 function editor(draw, load, edit) {
   const names = () => [...new Set(draft.steps.filter((s) => s.kind === "open" && s.window).map((s) => s.window))];
   const title = input(draft.name, (v) => (draft.name = v), { place: "Example: Morning windows", max: 80 });
+  const says = field("Other words that start it (its name always does)", input(draft.says, (v) => (draft.says = v), { place: "Example: log out of ChatGPT", max: 300 }));
   const save = async () => { if (!draft.name.trim()) { wrong(title, "Give the task a name."); return null; } const r = await ask("save_task", draft); if (!r.ok) return null; draft = structuredClone(r.task); savedCopy = JSON.stringify(draft); toast("Saved."); await load(); return draft; };
   const start = async () => { const t = changed() || !draft.id ? await save() : draft; if (!t) return; const r = await ask("start_steps", t.name, t.steps); if (r.ok) await added(r.id); };
   const remove = async () => { const t = draft; await ask("delete_task", t.id); edit(null); await load(); toast(`Deleted ${t.name}.`, "good", { name: "Bring it back", run: async () => { await ask("restore_task", t.id); if (page === "tasks") await load(); } }); };
   const move = (i, by) => { const [s] = draft.steps.splice(i, 1); draft.steps.splice(i + by, 0, s); draw(); };
   return [h("div", { class: "title" }, h("div", {}, title), draft.id && btn("Delete", remove, { ic: "trash-2" }), !draft.id && btn("Close", async () => { if (await mayLeave()) edit(null); }, { ic: "x" }), btn("Save", save, { ic: "save" }), btn("Start", start, { kind: "main-b", ic: "play" })),
-    h("div", { class: "steps" }, draft.steps.map((s, i) => h("div", { class: "step" }, h("div", { class: "n" }, h("b", {}, i + 1)), h("div", { class: "inner" }, h("div", { class: "fields" }, stepFields(s, names, draw), (s.note || s.who || opened.has(s)) && moreFields(s)),
+    says, h("div", { class: "steps" }, draft.steps.map((s, i) => h("div", { class: "step" }, h("div", { class: "n" }, h("b", {}, i + 1)), h("div", { class: "inner" }, h("div", { class: "fields" }, stepFields(s, names, draw), (s.note || s.who || opened.has(s)) && moreFields(s)),
       h("div", { class: "acts" }, btn("", () => { opened.has(s) ? opened.delete(s) : opened.add(s); draw(); }, { ic: "pencil", title: "Note and who does it" }), btn("", () => move(i, -1), { ic: "arrow-up", title: "Move up", disabled: i === 0 }), btn("", () => move(i, 1), { ic: "arrow-down", title: "Move down", disabled: i === draft.steps.length - 1 }),
         btn("", () => { draft.steps.splice(i, 1); draw(); }, { ic: "trash-2", title: "Remove step", disabled: draft.steps.length === 1 })))))),
     h("div", { class: "row" }, btn("Add a step", () => { draft.steps.push({ kind: "do", text: "" }); draw(); }, { ic: "plus" }), h("span", { class: "hint grow" }, "To use saved text in a later step, write its name in double curly brackets, like {{ChatGPT}}."))];
@@ -277,11 +302,12 @@ function stepFields(s, names, draw) {
       field("Place", pick(s.slot || "as_is", [{ id: "as_is", name: "Leave as it opens" }, { id: "auto", name: "Share the screen", about: "All windows with this choice, side by side" }, { id: "auto-left", name: "Share the left half" }, { id: "auto-right", name: "Share the right half" }, { id: "full", name: "Whole screen" }, { id: "left", name: "Left half" }, { id: "right", name: "Right half" }, { id: "top-left", name: "Top left quarter" }, { id: "top-right", name: "Top right quarter" }, { id: "bottom-left", name: "Bottom left quarter" }, { id: "bottom-right", name: "Bottom right quarter" }, { id: "third-1", name: "Left third" }, { id: "third-2", name: "Middle third" }, { id: "third-3", name: "Right third" }], (v) => (s.slot = v))),
       installed.length > 0 && field("Browser", pick(s.browser || "", [{ id: "", name: "Not a website" }, ...installed.map((x) => ({ id: x.id, name: x.name }))], (v) => { s.browser = v; s.profile = ""; draw(); })),
       s.browser && many(s) > 0 && profileField(browserOf(s), s.profile, (v) => (s.profile = v))],
-    button: () => [win(), text("The button's name", "what", "Example: Log out", { max: 80 }), field("Or choose it", findButton((v) => { s.what = v; draw(); })), tick("optional", "Go on if it isn't there")],
+    button: () => [win(), text("The button's name", "what", "Example: Log out", { max: 80 }), field("Or choose it", findButton((v) => { s.what = v; draw(); })), field("If there are more", pick(s.pick || "", [{ id: "", name: "The first" }, { id: "last", name: "The last" }], (v) => (s.pick = v))), tick("optional", "Go on if it isn't there")],
     popups: () => [win()],
+    type: () => [win(), text("The box's name", "what", "Empty: where the cursor is", { max: 80 }), tick("enter", "Press Enter after"), text("Text", "text", "", { area: true, wide: true })],
     send: () => [win("Which chat"), text("Question", "text", "", { area: true, wide: true })],
     read: () => [win("Which chat"), text("Save the answer as", "save", s.window || "Answer", { max: 60 }), field("What to take", pick(s.take || "", [{ id: "", name: "The whole answer" }, { id: "code", name: "Only the code" }], (v) => (s.take = v)))],
-    copy: () => [win(), field("Copy", pick(s.what || "selection", [{ id: "selection", name: "What is selected" }, { id: "all", name: "Everything (Ctrl+A)" }], (v) => (s.what = v))), text("Save as", "save", "Copied", { max: 60 })],
+    copy: () => [win(), field("Copy", pick(s.what || "selection", [{ id: "selection", name: "What is selected" }, { id: "all", name: "Everything (Ctrl+A)" }, { id: "clipboard", name: "What a Copy button copied" }], (v) => (s.what = v))), text("Save as", "save", "Copied", { max: 60 })],
     paste: () => [win(), tick("enter", "Press Enter after"), text("Text", "text", "", { area: true, wide: true })], press: () => [win(), text("Keys", "keys", "ctrl+t", { max: 40 })],
     wait: () => [field("Seconds", input(String(s.seconds || 5), (v) => (s.seconds = parseInt(v.replace(/\D/g, ""), 10) || 0), { max: 5 }))],
     me: () => [text("Tell me", "message", "Example: Check the text, then press Continue", { wide: true })], do: () => [text("What should I do?", "text", "Example: Search for shoes on this page", { area: true, wide: true })],
@@ -303,7 +329,7 @@ function drawAnswers() {
     const open = OPEN.includes(run.status), id = run.id, names = [...run.order, ...(run.saved.Result && !run.order.includes("Result") ? ["Result"] : [])];
     right.replaceChildren(h("div", { class: "title" }, h("div", {}, h("h1", {}, run.name), h("p", { class: STATUS[run.status][1] }, STATUS[run.status][0] + (run.error ? ": " + run.error : ""))),
       open && btn("Stop", async () => { await ask("stop", id); await refresh(); }, { ic: "square" }), ["failed", "stopped"].includes(run.status) && btn("Go on from this step", () => again(false), { kind: "main-b", ic: "play" }),
-      !open && btn("Do it all again", () => again(true), { ic: "refresh-cw" }), run.order.length > 0 && btn("Save as a file", async () => { const r = await ask("export", id); if (r.ok && r.path) toast("Saved: " + r.path); }, { ic: "save" }),
+      !open && btn("Do it all again", () => again(true), { ic: "refresh-cw" }), run.way?.length > 0 && run.status === "done" && !run.learned && btn("Remember this way", async () => { await keepWay(id); seen = ""; redraw(); }, { ic: "brain" }), run.order.length > 0 && btn("Save as a file", async () => { const r = await ask("export", id); if (r.ok && r.path) toast("Saved: " + r.path); }, { ic: "save" }),
       !open && btn("Delete", async () => { if (!(await ask("delete_run", id)).ok) return; openRun = ""; await refresh(); toast("Deleted.", "good", { name: "Bring it back", run: async () => { await ask("restore_run", id); await refresh(); } }); }, { ic: "trash-2" })),
     names.length > 0 && h("div", { class: "answers" }, names.map((n) => h("article", { class: "answer" }, h("header", {}, h("h3", {}, n), btn("Copy", async () => { if ((await ask("copy_text", run.saved[n])).ok) toast("Copied."); }, { ic: "copy", small: true })), h("pre", { tabindex: "0" }, run.saved[n])))),
     h("section", { class: "card fold" + (logOpen || !names.length ? " open" : "") }, h("button", { "aria-expanded": String(logOpen || !names.length), onclick: () => { logOpen = !(logOpen || !names.length); draw(); } }, icon("chevron-down"), "What happened"), (logOpen || !names.length) && h("div", { class: "log" }, run.log.map(logLine))));

@@ -15,7 +15,7 @@ import time
 import webbrowser
 from pathlib import Path
 
-from . import APP_NAME, __version__, keys, speedtest, updater
+from . import APP_NAME, __version__, keys, learn, speedtest, updater
 from . import steps as steps_mod
 from .brains import ONLINE, BrainError, Brains
 from .desktop import autostart
@@ -53,6 +53,7 @@ class Api:
         self._runner = Runner(desk, self._brains, self._settings, self._notify, watch_input, speed)
         self._tasks = Folder("tasks")
         self._tasks.empty_old()
+        self._recorder: learn.Recorder | None = None
         self._scan = desk.browsers  # the browsers and profiles on this computer
         self._test: dict | None = None
         self._update: dict = {"state": "", "version": "", "notes": "", "percent": 0, "error": ""}
@@ -93,7 +94,8 @@ class Api:
         with r.lock:
             runs = sorted(r.items.values(), key=lambda i: i["created"], reverse=True)[:200]
             rows = [{k: run.get(k) for k in
-                     ("id", "name", "status", "at", "now", "error", "ask", "created", "ended", "source", "step_since")} | {"total": len(run["steps"])}
+                     ("id", "name", "status", "at", "now", "error", "ask", "created", "ended", "source", "step_since", "learned")} 
+                    | {"total": len(run["steps"]), "can_learn": bool(run.get("way")) and len(run["steps"]) == 1 and run["status"] == "done"}
                     for run in runs]
             rows = copy.deepcopy(rows)
         test = {k: v for k, v in self._test.items() if k != "stop"} if self._test else None
@@ -102,6 +104,7 @@ class Api:
                 "online": [{"id": k, "name": v["name"], "company": v["company"], "has_key": bool(keys.load(k)),
                             "resting": max(0, round(self._brains.online[k].resting_until - time.time()))} for k, v in ONLINE.items()],
                 "brain": self._brain_line(), "warning": r.input_warning, "went_back": self._went_back, "desk": self._desk() if with_desk else r._desk_seen[1],
+                "recording": {"steps": [steps_mod.describe(s) for s in self._recorder.steps]} if self._recorder else None,
                 "old_results": bool(old_results_dir())}
 
     def _desk(self) -> dict:
@@ -146,6 +149,9 @@ class Api:
         text = str(text or "").strip()
         if not text:
             raise ValueError("Write what I should do first.")
+        known = learn.known_task(text, self._tasks.all())
+        if known:  # shown or learned before: no thinking needed
+            return {"id": self._runner.add(known["name"], known["steps"], "saved"), "known": known["name"]}
         return {"id": self._runner.add(text.splitlines()[0][:80], [{"kind": "do", "text": text}], "task")}
 
     @call
@@ -187,6 +193,53 @@ class Api:
     def restore_run(self, run_id):
         self._runner.restore(run_id)
 
+    # ------------------------------------------------------------ learning a job
+    @call
+    def record(self):
+        """Watch the person do a job once."""
+        if self._recorder:
+            raise ValueError("I am watching already.")
+        if self._runner.busy():
+            raise ValueError("Wait until the tasks are finished, so I only see what you do.")
+        self._runner.recording = True
+        try:
+            self._recorder = learn.Recorder(self._runner.desk, self._runner.bump).start()
+        except Exception:
+            self._runner.recording = False
+            raise
+        if self._recorder.error:
+            log.error("Recording failed: %s", self._recorder.error)
+            self._recorder.stop()
+            self._recorder, self._runner.recording = None, False
+            raise ValueError("Windows did not let me watch the mouse and keyboard. Close the app fully, open it again and try once more.")
+
+    @call
+    def stop_record(self):
+        recorder, self._recorder = self._recorder, None
+        if recorder is None:
+            raise ValueError("I was not watching.")
+        try:
+            steps = recorder.stop()
+        finally:
+            self._runner.recording = False
+            self._runner.wake.set()
+            self._runner.bump()
+        return {"steps": steps_mod.clean(steps) if steps else []}
+
+    @call
+    def remember(self, run_id):
+        """Keep the way the AI did a job. The same words then use these steps."""
+        run = self._runner._get(run_id)
+        if not run.get("way") or run["status"] != "done":
+            raise ValueError("There is nothing to remember from this task.")
+        says = run["steps"][0]["text"]
+        item = learn.known_task(says, self._tasks.all()) or {}
+        item.update(name=run["name"], says=says[:300], steps=steps_mod.clean(run["way"]))
+        saved = self._tasks.save(item)
+        run["learned"] = True
+        self._runner.save(run)
+        return {"task": saved}
+
     # ------------------------------------------------------------ saved tasks
     @call
     def tasks(self):
@@ -198,7 +251,7 @@ class Api:
         if not name:
             raise ValueError("Give the task a name.")
         item = (self._tasks.get(task["id"]) if task.get("id") else None) or {}
-        item.update(name=name, steps=steps_mod.clean(task.get("steps")))
+        item.update(name=name, steps=steps_mod.clean(task.get("steps")), says=str(task.get("says") or "").strip()[:300])
         return {"task": self._tasks.save(item)}
 
     @call
@@ -383,6 +436,8 @@ class Api:
                 time.sleep(60)
 
     def _close(self) -> None:
+        if self._recorder:
+            self._recorder.stop()
         self._runner.close()
         self._engine.stop_download()
         self._engine.stop()

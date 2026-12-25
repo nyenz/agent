@@ -97,6 +97,13 @@ ROLES = {T_BUTTON: "AXButton", T_CHECK: "AXCheckBox", T_COMBO: "AXComboBox", T_E
          T_LISTITEM: "AXRow", T_MENUITEM: "AXMenuItem", T_RADIO: "AXRadioButton", T_TABITEM: "AXTab", T_TREEITEM: "AXRow",
          T_SPLIT: "AXMenuButton", T_SLIDER: "AXSlider", T_DOC: "AXTextArea"}
 PATTERN_TEXT = 10014
+SHELL = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow"}
+user32.WindowFromPoint.argtypes = [wintypes.POINT]
+user32.WindowFromPoint.restype = wintypes.HWND
+user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+user32.GetAncestor.restype = wintypes.HWND
+user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.GetAsyncKeyState.restype = ctypes.c_short
 SCOPE_DESCENDANTS = 4
 FOLDERS = {"downloads": "Downloads", "documents": "Documents", "desktop": "Desktop", "pictures": "Pictures", "videos": "Videos", "music": "Music"}
 RUNS_CODE = {".exe", ".bat", ".cmd", ".com", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".msi", ".msix", ".scr", ".reg", ".hta",
@@ -460,6 +467,91 @@ class WindowsDesktop:
         point = wintypes.POINT()
         user32.GetCursorPos(ctypes.byref(point))
         return point.x, point.y
+
+    # ---------------------------------------------------------------- watching the person show a job
+    @staticmethod
+    def modifiers() -> set[str]:
+        down = lambda vk: bool(user32.GetAsyncKeyState(vk) & 0x8000)  # noqa: E731
+        return {n for n, vks in (("ctrl", (0x11,)), ("alt", (0x12,)), ("shift", (0x10,)), ("win", (0x5B, 0x5C))) if any(down(v) for v in vks)}
+
+    def under_pointer(self) -> dict | None:
+        """The named control under the mouse. 'win' is None for our own app, the taskbar and the Start menu."""
+        uia, _ = _uia()
+        point = wintypes.POINT()
+        user32.GetCursorPos(ctypes.byref(point))
+        top = user32.GetAncestor(user32.WindowFromPoint(point), 2)
+        kind = ctypes.create_unicode_buffer(80)
+        user32.GetClassNameW(top, kind, 80)
+        win = None if kind.value in SHELL else self._win(top)
+        hit = {"name": "", "type": 0, "win": win, "last": False}
+        if win is None:
+            return hit
+        try:
+            el, walker = uia.ElementFromPoint(point), uia.ControlViewWalker
+            for _ in range(7):
+                if el is None:
+                    break
+                kind_of, name = el.CurrentControlType, str(el.CurrentName or "").strip()
+                if kind_of in (T_EDIT, T_DOC) or (kind_of in ROLES and name):
+                    hit.update(name=name, type=kind_of)
+                    break
+                el = walker.GetParentElement(el)
+        except Exception:  # the page redrew under the mouse
+            return hit
+        if hit["name"] in {"Close", "Minimize", "Maximize", "Restore"} and point.y < win.y + 50:
+            return hit | {"win": None}  # the window's own corner buttons are no part of the job
+        if hit["type"] in (T_BUTTON, T_LINK):
+            same = [c for c in self.controls(win.hwnd) if c["name"].strip() == hit["name"]]
+            hit["last"] = len(same) > 1 and point.y >= max(c["y"] for c in same)
+        return hit
+
+    def typing_box(self) -> dict | None:
+        """The box the person types in, with what it held before."""
+        uia, _ = _uia()
+        try:
+            el = uia.GetFocusedElement()
+            kind = el.CurrentControlType
+            win = self._win(user32.GetForegroundWindow())
+            if kind not in (T_EDIT, T_COMBO, T_DOC) or (kind == T_DOC and win and win.exe in BROWSERS):
+                return None
+            time.sleep(0.05)
+            box = {"key": tuple(el.GetRuntimeId() or ()), "name": str(el.CurrentName or ""), "type": kind, "password": bool(el.CurrentIsPassword), "win": win, "el": el}
+        except Exception:
+            return None
+        return box | {"before": "" if box["password"] else self.box_value(box)}
+
+    def box_value(self, box: dict) -> str:
+        _, mod = _uia()
+        if box["password"]:
+            return ""
+        try:
+            value = str(box["el"].GetCurrentPropertyValue(P_VALUE) or "")
+            if not value:
+                pattern = box["el"].GetCurrentPattern(PATTERN_TEXT)
+                value = pattern.QueryInterface(mod.IUIAutomationTextPattern).DocumentRange.GetText(50_000) if pattern else ""
+            return value or ""
+        except Exception:
+            return ""
+
+    def origin(self, win: Win) -> dict:
+        """How to open this window again: {'name', 'what', and for a web page 'browser' and 'profile'}."""
+        if win.exe in BROWSERS:
+            url = next((c["value"].strip() for c in self.controls(win.hwnd) if c["type"] == T_EDIT and "address" in c["name"].lower()), "")
+            if url and "://" not in url:
+                url = ("http://" if re.match(r"(localhost|127\.|192\.168\.|10\.)", url) else "https://") + url
+            b = next((b for b in self.browsers() if Path(b["exe"]).name.lower() == win.exe), None)
+            found = {"what": url if re.match(r"https?://[^\s/]+", url) else "browser:"}
+            if b:
+                found["browser"] = b["id"]
+                profile = next((p["folder"] for p in b["profiles"] if f" - {p['name']} - " in win.title), "")
+                found |= {"profile": profile} if profile else {}
+            site = re.sub(r"^https?://(www\.)?", "", found["what"]).split("/")[0].split(":")[0]
+            return found | {"name": site or "Browser"}
+        name = re.split(r"\s[-\u2013\u2014]\s", win.title)[-1].strip() or win.exe.removesuffix(".exe")
+        if self._find_app(name) is None:
+            stem = win.exe.removesuffix(".exe")
+            name = stem if self._find_app(stem) else name
+        return {"name": name, "what": name}
 
     # ---------------------------------------------------------------- clipboard
     def _clipboard(self):

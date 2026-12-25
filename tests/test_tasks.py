@@ -478,3 +478,117 @@ def test_windows_share_the_screen(make):
     finish(r, r.add("x", [{"kind": "open", "what": f"a{n}", "slot": "auto"} for n in range(5)]))
     spots = [(p.win.x, p.win.y, p.win.w) for p in desk.pages.values()]
     assert spots == [(0, 0, 333), (333, 0, 333), (666, 0, 333), (0, 400, 500), (500, 400, 500)]
+
+
+# ---------------------------------------------------------------- learning a job
+def shown(desk, *actions):
+    """Play the person: ('click', name) / ('type', box, text, how it ends)."""
+    from nyenz_agent.learn import Recorder
+
+    rec = Recorder(desk)
+    rec._seen = {w.hwnd for w in desk.windows()}
+    for what, *rest in actions:
+        if what == "click":
+            desk.hit = {"name": rest[0], **(rest[1] if len(rest) > 1 else {})}
+            rec.handle("mouse_down")
+        elif what == "key":
+            rec.handle("key_down", *rest)
+        else:
+            box, text, end = rest
+            desk.box = {"name": box, "value": text, "key": (box,)}
+            rec.handle("key_down", ord(text[0].upper()))
+            if end == "enter":
+                desk.box = {"name": box, "value": "", "key": (box,)}  # the page empties the box at once
+                rec.handle("key_down", 13)
+            desk.box = None
+    rec.finish_typing()
+    return steps.clean(rec.steps)
+
+
+def test_a_shown_job_becomes_steps_and_runs_again(make):
+    desk = FakeDesktop()
+    desk.open("shop")
+    got = shown(desk, ("click", "Search", {"type": 50004}), ("type", "Search", "azolla", "enter"), ("click", "Cart"), ("click", ""), ("key", 34))
+    assert got == [
+        {"kind": "open", "what": "shop", "window": "shop", "slot": "as_is"}, {"kind": "type", "what": "Search", "text": "azolla", "window": "shop", "enter": True},
+        {"kind": "button", "what": "Cart", "window": "shop"},
+        {"kind": "me", "message": "Click the button without a name, as you did when you showed me, then press Continue.", "window": "shop"},
+        {"kind": "press", "keys": "pagedown", "window": "shop"}]
+    desk.on_open = lambda p: p.buttons.extend([("AXTextField", "Search", 40, 100), ("AXButton", "Cart", 300, 100)])
+    r = make(desk)
+    finish(r, r.add("again", [s for s in got if s["kind"] != "me"]))
+    assert desk.pages[2].asked == ["azolla"] and desk.pages[2].clicked[-1] == "Cart"
+
+
+def test_passwords_and_human_checks_are_never_learned():
+    desk = FakeDesktop()
+    desk.open("bank")
+    from nyenz_agent.learn import Recorder
+
+    rec = Recorder(desk)
+    desk.box = {"name": "Password", "password": True, "value": "secret123"}
+    for letter in "SECRET":
+        rec.handle("key_down", ord(letter))
+    desk.box, desk.hit = None, {"name": "Verify you are human"}
+    rec.handle("mouse_down")
+    assert [s["kind"] for s in rec.steps] == ["open", "me"] and "secret" not in str(rec.steps)
+
+
+def test_copy_and_paste_between_windows_is_learned():
+    desk = FakeDesktop()
+    desk.open("claude.ai")
+    desk.clip = "The answer"
+    from nyenz_agent.learn import Recorder
+
+    rec = Recorder(desk)
+    desk.hit = {"name": "Copy", "last": True}
+    rec.handle("mouse_down")
+    desk.open("Auto-Edit")
+    desk.box = {"name": "Paste it here", "value": "The answer"}
+    rec.handle("key_down", 86, {"ctrl"})
+    rec.finish_typing()
+    assert [s["kind"] for s in steps.clean(rec.steps)] == ["open", "button", "copy", "type"], "the window opened by the last click needs no Open step"
+    assert rec.steps[1]["pick"] == "last" and rec.steps[2]["what"] == "clipboard" and rec.steps[-1]["text"] == "{{Copied}}"
+
+
+def test_the_way_the_ai_did_it_can_be_kept(make, home):
+    from nyenz_agent import learn
+    from nyenz_agent.api import Api
+    from nyenz_agent.brains import Brains
+
+    desk, page = with_buttons("Cart", "Help")
+    desk.on_open = lambda p: setattr(p, "buttons", list(page.buttons))
+    api = Api(desk, watch_input=False, speed=0.05)
+    try:
+        from fakes import FakeBrain
+
+        assert isinstance(api._brains, Brains)
+        api._brains.local = FakeBrain(["press #2", 'done "ok"'])
+        first = api.start_task("Show me the help page")["id"]
+        wait_for(lambda: api._runner.items[first]["status"] == "done" and not api._runner.current)
+        row = next(x for x in api.state()["runs"] if x["id"] == first)
+        assert row["can_learn"]
+        task = api.remember(first)["task"]
+        assert [s["kind"] for s in task["steps"]] == ["open", "button"]
+        again = api.start_task("show me the help page, please.")
+        assert again["known"] == "Show me the help page"
+        wait_for(lambda: api._runner.items[again["id"]]["status"] == "done")
+        assert desk.pages[2].clicked == ["Help"] and len(api._brains.local.seen) == 2, "no thinking the second time"
+        assert learn.known_task("something else", api._tasks.all()) is None
+    finally:
+        api._close()
+
+
+def test_a_kept_risky_press_still_asks(make):
+    desk, page = with_buttons("Delete account")
+    r = make(desk, ["press #1", 'done "ok"'])
+    run_id = r.add("x", [{"kind": "do", "text": "Tidy up"}])
+    wait_for(lambda: r.items[run_id]["status"] == "needs_you")
+    r.reply(run_id, "yes")
+    way = finish(r, run_id)["way"]
+    assert way[-1] == {"kind": "button", "what": "Delete account", "ask": True}
+    again = r.add("y", steps.clean(way[1:]))
+    wait_for(lambda: r.items[again]["status"] == "needs_you")
+    r.reply(again, "no")
+    finish(r, again)
+    assert page.clicked == ["Delete account"]

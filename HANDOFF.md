@@ -18,6 +18,7 @@ The old app (FanOut, 0.2.x) controlled its own browser from the inside. Chat sit
 | `steps.py` | The fixed steps and the Chats page plan |
 | `agent.py` | The AI step. Small models get a grammar: they can only name controls that exist |
 | `care.py` | Something unexpected: harmless pop-ups, one look by the brain, then the person |
+| `learn.py` | Watching the person do a job once (`Recorder`), and keeping the way the AI did one. Both make ordinary saved tasks |
 | `runner.py` | The queue, saved after every step; asking the person; parking; power cuts |
 | `brains.py`, `local_ai.py` | Online brains; model download and the llama.cpp engine |
 | `speedtest.py` | Five jobs with known answers |
@@ -37,7 +38,9 @@ The old app (FanOut, 0.2.x) controlled its own browser from the inside. Chat sit
 
 Done in 1.3: checked actions and Enter, status bar, handing steps over, Copy button, profiles, places, notes, pop-ups.
 
-**1.4**
+Done in 1.4: Show me once, Remember this way, tasks started by their words.
+
+**1.5**
 - Account list: name, site, browser profile, "signs in with" Google account, free or paid. No passwords.
 - Preset steps: Sign in (Continue with Google, choose the account, check the name), Sign out, Switch account, Ask in a new chat. First check "already signed in to the right account? Skip". ChatGPT first, then Claude; Gemini switches accounts, it never signs out, because that signs the whole profile out of Google. Passwords, codes and human checks are always his.
 - Limit timers: read the reset time a site shows, keep the clock time, remind him (also after a restart). Never hop between free accounts to get around a limit; offer waiting, his paid account or another service.
@@ -45,8 +48,8 @@ Done in 1.3: checked actions and Enter, status bar, handing steps over, Copy but
 - Copy from a side panel (Claude artifacts), uploading and saving files.
 - Collect whichever chat finishes first; do another task while one waits.
 
-**1.5 and later**
-- Record: he does the job once, the app writes the steps by control names, with notes. Never records passwords.
+**Later**
+- Learn from "I did it": watch what he does when he takes over a failed step, and offer to keep it.
 - Pressing through UI Automation without moving the mouse; a countdown before it takes the mouse.
 - Talking to it (speech to text on the laptop). Optional bigger brain (Qwen 3.5 9B).
 - First real job: carry one Nyenz Auto-Edit prompt to Claude and paste the answer back.

@@ -183,6 +183,7 @@ class Runner:
         self.wake = threading.Event()
         self.closing = False
         self.paused = False
+        self.recording = False  # the person is showing a job: nothing else may use the screen
         self.answer: str | None = None
         self.current = ""
         self.revision = 0
@@ -368,7 +369,7 @@ class Runner:
 
     def _work(self) -> None:
         while not self.closing:
-            run = None if self.paused else self._next()
+            run = None if self.paused or self.recording else self._next()
             if run is None:
                 self.wake.wait(1.0)
                 self.wake.clear()

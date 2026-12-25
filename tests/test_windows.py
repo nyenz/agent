@@ -144,6 +144,48 @@ def test_button_by_name_and_enter_that_does_nothing(runner, desk, site):
     assert any("Newsletter wasn't there" in x["text"] for x in run["log"])
 
 
+def test_a_job_shown_once_is_done_again(runner, desk, site):
+    """The person's own mouse and keys are played without the agent's mark, so the watcher takes them for the person's."""
+    import ctypes
+
+    from nyenz_agent import steps
+    from nyenz_agent.learn import Recorder
+
+    user32 = ctypes.windll.user32
+    finish(runner, runner.add("shown", [{"kind": "open", "what": f"{site}/shop.html", "browser": "edge", "window": "Shop"}]))
+    win = next(w for w in desk.windows() if w.title.startswith("Test shop"))
+    desk.focus(win.hwnd)
+
+    def click(name):
+        c = next(c for c in desk.controls(win.hwnd) if c["name"] == name)
+        user32.SetCursorPos(c["x"] + c["w"] // 2, c["y"] + c["h"] // 2)
+        time.sleep(0.2)
+        user32.mouse_event(2, 0, 0, 0, 0)
+        time.sleep(0.1)
+        user32.mouse_event(4, 0, 0, 0, 0)
+        time.sleep(1.2)
+
+    rec = Recorder(desk).start()
+    assert rec.error == ""
+    time.sleep(0.5)
+    click("Search products")
+    for letter in "FERN":
+        user32.keybd_event(ord(letter), 0, 0, 0)
+        user32.keybd_event(ord(letter), 0, 2, 0)
+        time.sleep(0.15)
+    time.sleep(0.5)
+    click("Search")
+    got = steps.clean(rec.stop())
+    print(got)
+    assert [s["kind"] for s in got] == ["open", "type", "button"], got
+    assert got[1]["text"].lower() == "fern" and got[1]["what"] == "Search products" and got[2]["what"] == "Search"
+    assert got[0]["browser"] == "edge" and got[0]["what"].endswith("/shop.html")
+    user32.SetCursorPos(5, 5)
+    finish(runner, runner.add("shown-again", got))
+    picture("learned")
+    assert sum(w.title.lower().startswith("results fern") for w in desk.windows()) == 2, "the person's window and the agent's own"
+
+
 def test_browser_opens_without_an_address_and_profiles_are_read(runner, desk):
     edge = next(b for b in desk.browsers() if b["id"] == "edge")
     print(edge)

@@ -24,10 +24,10 @@ from .reading import (
 )
 from .store import data_dir, read_json, write_json
 
-KINDS = {"open", "send", "read", "paste", "press", "copy", "wait", "me", "do", "button", "popups"}
+KINDS = {"open", "send", "read", "paste", "press", "copy", "wait", "me", "do", "button", "popups", "type"}
 LIMITS = {"text": 50_000, "what": 500, "window": 60, "save": 60, "message": 500, "keys": 40, "browser": 20, "profile": 80, "slot": 14, "note": 400}
-FLAGS = ("enter", "optional")  # press Enter after; go on when the button isn't there
-WORDS = {"who": {"me", "skip"}, "take": {"code"}}
+FLAGS = ("enter", "optional", "ask")  # press Enter after; go on when the button isn't there; ask before doing it
+WORDS = {"who": {"me", "skip"}, "take": {"code"}, "pick": {"last"}}
 MAX_STEPS = 200
 
 
@@ -53,7 +53,7 @@ def clean(steps: Any) -> list[dict]:
         step.update({k: raw[k] for k, allowed in WORDS.items() if raw.get(k) in allowed})
         if raw["kind"] == "wait":
             step["seconds"] = max(1, min(86_400, int(raw.get("seconds") or 5)))
-        needed = {"open": "what", "send": "text", "paste": "text", "press": "keys", "do": "text", "me": "message", "button": "what"}.get(step["kind"])
+        needed = {"open": "what", "send": "text", "paste": "text", "press": "keys", "do": "text", "me": "message", "button": "what", "type": "text"}.get(step["kind"])
         if step["kind"] == "open" and not step.get("what") and step.get("browser"):
             step["what"] = "browser:"  # only the browser, with the chosen profile
         if needed and not step.get(needed):
@@ -141,6 +141,7 @@ def describe(step: dict) -> str:
         "read": f"Wait for {step.get('window')}'s answer", "paste": f"Paste: {short(step.get('text', ''))}", "press": f"Press {step.get('keys')}",
         "copy": f"Copy and save as {step.get('save', 'Copied')}", "wait": f"Wait {step.get('seconds')} seconds", "me": f"Wait for you: {short(step.get('message', ''))}",
         "do": short(step.get("text", "")), "button": f"Press the button {short(step.get('what', ''))}", "popups": "Close pop-ups",
+        "type": f"Type {short(step.get('text', ''))}" + (f" in {short(step['what'])}" if step.get("what") else ""),
     }[k]
 
 
@@ -400,24 +401,66 @@ def pressable(controls: list[dict]) -> list[dict]:
     return [c for c in controls if c["enabled"] and c["name"].strip() and c.get("type", 50000) not in (50004, 50020, 50030)]
 
 
-def find_button(controls: list[dict], name: str) -> dict | None:
+def find_button(controls: list[dict], name: str, last: bool = False) -> dict | None:
     """The control with this name: exactly, else one that starts with it, else one that holds it."""
     wanted = name.strip().lower()
     live = pressable(controls)
     for test in (lambda n: n == wanted, lambda n: n.startswith(wanted), lambda n: wanted in n):
         hits = [c for c in live if test(c["name"].strip().lower())]
         if hits:
-            return min(hits, key=lambda c: len(c["name"]))
+            return max(hits, key=lambda c: c["y"]) if last else min(hits, key=lambda c: len(c["name"]))
     return None
+
+
+def find_box(controls: list[dict], name: str) -> dict | None:
+    """A typing box by its name."""
+    wanted = name.strip().lower()
+    boxes = [c for c in controls if c["enabled"] and c.get("type") in (50003, 50004, 50030)]
+    for test in (lambda n: n == wanted, lambda n: n.startswith(wanted), lambda n: wanted in n):
+        hit = next((c for c in boxes if test(c["name"].strip().lower())), None)
+        if hit:
+            return hit
+    return None
+
+
+def do_type(ctx, step: dict, win: Win) -> None:
+    """Put text in a box by its name (or where the cursor is). What was in a box is replaced; a document is added to."""
+    hands, text = agent.Hands(ctx), fill(step["text"], ctx.saved)
+    denied = hands.gate.text_rules(text)
+    if denied and denied.action == "deny":
+        raise StepFailed("I won't type that: it is a command that could harm this computer.")
+    win = bring(ctx, win)
+    if step.get("what"):
+        end = time.monotonic() + ctx.patience(15)
+        while not (box := find_box(ctx.desk.controls(win.hwnd), step["what"])):
+            if time.monotonic() > end:
+                raise StepFailed(f'I can\'t find a box called "{step["what"]}" in "{win.title[:60]}".')
+            care.clear_popups(ctx, win, step.get("note", ""))
+            ctx.sleep(0.7)
+        if box.get("password"):
+            raise StepFailed("That is a password box. Only you type there.")
+        hands.click_at(box["x"] + box["w"] // 2, box["y"] + box["h"] // 2)
+        if box["type"] == 50030:
+            hands.keys("ctrl+end")
+        elif box.get("value"):
+            hands.keys("ctrl+a")
+    agent.no_password(ctx)
+    hands.paste(text)
+    if step.get("enter"):
+        ctx.commit()
+        if "nothing changed" not in agent.enter(ctx, hands, win):
+            return
+        raise StepFailed("I typed the text and pressed Enter, but nothing changed on the screen.")
 
 
 def do_button(ctx, step: dict, win: Win) -> None:
     end = time.monotonic() + ctx.patience(4 if step.get("optional") else 15)
     while True:
-        b = find_button(ctx.desk.controls(win.hwnd), step["what"])
+        last = step.get("pick") == "last"
+        b = find_button(ctx.desk.controls(win.hwnd), step["what"], last)
         if b:
             win = bring(ctx, win)
-            b = find_button(ctx.desk.controls(win.hwnd), step["what"]) or b  # it can move when the window comes forward
+            b = find_button(ctx.desk.controls(win.hwnd), step["what"], last) or b  # it can move when the window comes forward
             agent.Hands(ctx).click_at(b["x"] + b["w"] // 2, b["y"] + b["h"] // 2)
             ctx.sleep(0.8)
             return
@@ -436,6 +479,9 @@ def do_button(ctx, step: dict, win: Win) -> None:
 def do(ctx, step: dict) -> None:
     kind = step["kind"]
     try:
+        if step.get("ask") and not ctx.approve(describe(step), step.get("window", "")):
+            ctx.log("You said no, so I left this step out", "warn")
+            return
         if kind == "open":
             win = do_open(ctx, step)
             ctx.sleep(1.0)
@@ -451,6 +497,16 @@ def do(ctx, step: dict) -> None:
                 closed += 1
             if not closed:
                 ctx.log("There was no pop-up")
+        elif kind == "type":
+            win = need_window(ctx, step.get("window", ""))
+            agent.look_for_person(ctx, win)
+            care.clear_popups(ctx, win, step.get("note", ""))
+            do_type(ctx, step, win)
+        elif kind == "copy" and step.get("what") == "clipboard":
+            got = (ctx.desk.get_clipboard() or "").replace("\r\n", "\n")
+            if not got.strip():
+                raise StepFailed("Nothing was copied yet.")
+            ctx.save_text(step.get("save") or "Copied", got)
         elif kind == "button":
             win = need_window(ctx, step.get("window", ""))
             agent.look_for_person(ctx, win)
@@ -469,6 +525,7 @@ def do(ctx, step: dict) -> None:
                     raise StepFailed("I won't paste that: it is a command that could harm this computer.")
                 hands.paste(text)
                 if step.get("enter"):
+                    ctx.commit()  # from here a second try could send twice, so only the person decides that
                     result = agent.enter(ctx, hands, win)
                     if "nothing changed" in result:
                         raise StepFailed("I pasted the text and pressed Enter, but nothing changed on the screen.")
