@@ -72,7 +72,8 @@ def write_down(sound: str, model: str, hint: str) -> list[str]:
     seconds = len(data) / RATE
     data = np.concatenate([data, np.zeros(RATE // 2, np.float32)])
     threads = max(2, min(6, (os.cpu_count() or 4) // 2))
-    ear = Model(model, redirect_whispercpp_logs_to=None, n_threads=threads, print_progress=False, print_realtime=False)
+    # False, not None: the installed program has no console, and hiding the log would need one
+    ear = Model(model, redirect_whispercpp_logs_to=False, n_threads=threads, print_progress=False, print_realtime=False)
     # looking at 15 instead of 30 seconds takes half the time and hears the same
     said = ear.transcribe(data, language="en", initial_prompt=hint, no_context=True, audio_ctx=768 if seconds < 13 else 0)
     return [s.text for s in said]
