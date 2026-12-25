@@ -713,3 +713,152 @@ def test_accounts_are_checked():
         with pytest.raises(ValueError):
             clean(bad)
     assert clean({"site": "claude", "name": " c ", "password": "x"}) == {"site": "claude", "name": "c", "plan": "free", "email": ""}
+
+
+# ------------------------------------------------------------------ side by side, files, the side panel, learning from the person
+def test_another_task_works_while_one_waits_for_an_answer(make):
+    desk = FakeDesktop()
+    r = make(desk)
+    desk.on_open = lambda p: setattr(p, "answer", lambda q: f"slow words about {q}") if "c1" in p.target else None
+    slow = r.add("slow", steps.chat_steps(plan("same", 1)))
+    wait_for(lambda: 1 in desk.pages and desk.pages[1].asked)
+    desk.pages[1].ready_at = 1e18  # still thinking
+    other = r.add("other", [{"kind": "open", "what": "Notepad", "window": "N"}, {"kind": "type", "text": "milk", "window": "N"}])
+    wait_for(lambda: r.items[other]["status"] == "done")
+    assert r.items[slow]["status"] == "running" and desk.pages[2].draft == "milk"
+    desk.pages[1].ready_at = 0
+    run = finish(r, slow)
+    assert run["saved"]["C1"] == "slow words about What is azolla?" and desk.front == 1, "its own window came back to the front"
+    wait_for(lambda: not r.jobs)
+    assert not r.screen.locked()
+
+
+def test_tasks_side_by_side_never_mix_their_words(make):
+    desk = FakeDesktop()
+    r = make(desk)
+    ids = [r.add(f"t{n}", steps.chat_steps(plan("pass", 2, rounds=2) | {"question": f"question {n}"})) for n in range(4)]
+    for n, run_id in enumerate(ids):
+        wait_for(lambda i=run_id: r.items[i]["status"] == "done", 60)
+        assert r.items[run_id]["saved"]["C1, round 1"].endswith(f"question {n}")
+    assert all(len(p.asked) == 2 for p in desk.pages.values()) and len(desk.pages) == 8
+    assert desk.clip == "what the person had copied"
+
+
+def test_one_at_a_time_when_that_is_chosen_and_stop_stops_only_one(make):
+    desk = FakeDesktop()
+    r = make(desk)
+    r.settings.set("side_by_side", False)
+    a = r.add("a", steps.chat_steps(plan("same", 1)))
+    wait_for(lambda: 1 in desk.pages and desk.pages[1].asked)
+    desk.pages[1].ready_at = 1e18
+    b = r.add("b", [{"kind": "open", "what": "Notepad", "window": "N"}])
+    wait_for(lambda: r.items[a].get("now", "").startswith("C1"))
+    assert r.items[b]["status"] == "queued"
+    r.settings.set("side_by_side", True)
+    r.wake.set()
+    wait_for(lambda: r.items[b]["status"] == "done")
+    r.stop(a)
+    finish(r, a, "stopped")
+    wait_for(lambda: not r.jobs)
+    assert r.items[b]["status"] == "done" and not r.screen.locked()
+
+
+def test_a_question_to_the_person_does_not_hold_up_a_ready_answer(make):
+    desk = FakeDesktop()
+    r = make(desk)
+    r.settings.set("park_minutes", 1)
+    a = r.add("a", steps.chat_steps(plan("same", 1)))
+    wait_for(lambda: 1 in desk.pages and desk.pages[1].asked)
+    desk.pages[1].ready_at = 1e18
+    b = r.add("b", [{"kind": "me", "message": "Look at this"}])
+    wait_for(lambda: r.items[b]["status"] == "needs_you")
+    desk.pages[1].ready_at = 0
+    wait_for(lambda: r.items[a]["status"] == "done")
+    assert r.items[b]["status"] == "parked"
+    r.reply(b, "")
+    finish(r, b)
+
+
+def test_a_button_is_pressed_without_the_mouse_while_the_person_uses_it(make):
+    desk = FakeDesktop()
+    desk.on_open = lambda p: setattr(p, "extras", [("Export", 100, 100, lambda: p.lines.append("Exported"))])
+    r = make(desk)
+    idle = {"s": 99.0}
+    r.person_idle = lambda: idle["s"]
+    run_id = r.add("quiet", [{"kind": "open", "what": "Shop", "window": "S"}, {"kind": "wait", "seconds": 1}, {"kind": "button", "what": "Export", "window": "S"}])
+    wait_for(lambda: r.items[run_id]["at"] == 1)
+    idle["s"] = 0.0  # the person is writing something
+    run = finish(r, run_id)
+    assert desk.quiet_presses == ["Export"] and desk.pages[1].lines[-1] == "Exported" and desk.pages[1].clicked == []
+    assert any("without your mouse" in x["text"] for x in run["log"])
+
+
+def test_files_go_in_and_come_out(make, home):
+    from nyenz_agent.paths import user_folder
+
+    desk = FakeDesktop()
+    report = user_folder("Documents") / "My report.pdf"
+    report.write_bytes(b"%PDF")
+    desk.on_open = lambda p: setattr(p, "extras", [("Download", 100, 100, lambda: (user_folder("Downloads") / "result.csv").write_text("a,b"))])
+    r = make(desk)
+    run = finish(r, r.add("files", [{"kind": "open", "what": "https://c.example", "window": "C"}, {"kind": "attach", "what": f'"{report}"', "window": "C"},
+                                    {"kind": "download", "what": "Download", "window": "C"}, {"kind": "tofile", "what": "Notes: one", "text": "It is at {{Download}}"},
+                                    {"kind": "tofile", "what": "Notes: one", "text": "second"}]))
+    assert "FILE My report.pdf" in desk.pages[1].draft and desk.clip == "what the person had copied"
+    folder = user_folder("Documents") / "Nyenz Automation Agent"
+    assert (folder / "Notes one.txt").read_text().endswith("result.csv") and (folder / "Notes one (2).txt").read_text() == "second"
+    assert run["saved"]["Download"].endswith("result.csv")
+    bad = r.add("bad", [{"kind": "tofile", "what": "run.bat", "text": "del"}])
+    assert "can run by themselves" in stuck(r, bad)
+    r.reply(bad, "skip")
+    finish(r, bad)
+
+
+def test_the_side_panel_is_copied_not_the_answer(make):
+    desk = FakeDesktop()
+    desk.on_open = lambda p: setattr(p, "extras", [("Copy", 100, 500, lambda: setattr(desk, "clip", "\n".join(p.lines[-2:]))),
+                                                   ("Copy", 800, 60, lambda: setattr(desk, "clip", "<html>the page</html>"))])
+    r = make(desk)
+    run = finish(r, r.add("panel", [{"kind": "open", "what": "https://c.example", "window": "C"}, {"kind": "send", "text": "make a page", "window": "C"},
+                                    {"kind": "read", "window": "C", "take": "panel", "save": "Page"}]))
+    assert run["saved"]["Page"] == "<html>the page</html>" and desk.clip == "what the person had copied"
+
+
+class PretendWatcher:
+    does = [{"kind": "button", "what": "Export now", "window": "S"}]
+
+    def __init__(self, _desk):
+        pass
+
+    def know(self, windows):
+        self.known = windows
+
+    def start(self):
+        return self
+
+    def stop(self):
+        return [dict(s) for s in self.does]
+
+
+def test_what_the_person_did_is_kept_for_next_time(home, monkeypatch):
+    from nyenz_agent import learn
+    from nyenz_agent.api import Api
+
+    monkeypatch.setattr(learn, "Recorder", PretendWatcher)
+    api = Api(FakeDesktop(), watch_input=False, speed=0.05)
+    r = api._runner
+    r.can_watch = True
+    missing = {"kind": "button", "what": "Export", "window": "S"}
+    task = api.save_task({"name": "Shop", "steps": [{"kind": "open", "what": "Shop", "window": "S"}, missing, {"kind": "wait", "seconds": 1}]})["task"]
+    run_id = api.start_steps("Shop", task["steps"], task["id"])["id"]
+    stuck(r, run_id)
+    r.reply(run_id, "done")
+    finish(r, run_id)
+    assert next(x for x in api.state()["runs"] if x["id"] == run_id)["can_keep"]
+    kept = api.keep_mine(run_id)["task"]
+    assert [s.get("what") for s in kept["steps"]] == ["Shop", "Export now", None]
+    assert not next(x for x in api.state()["runs"] if x["id"] == run_id)["can_keep"]
+    skipped = api.start_steps("Shop", task["steps"], task["id"])["id"]
+    stuck(r, skipped)
+    r.reply(skipped, "skip")
+    assert "mine" not in finish(r, skipped)

@@ -97,6 +97,15 @@ ROLES = {T_BUTTON: "AXButton", T_CHECK: "AXCheckBox", T_COMBO: "AXComboBox", T_E
          T_LISTITEM: "AXRow", T_MENUITEM: "AXMenuItem", T_RADIO: "AXRadioButton", T_TABITEM: "AXTab", T_TREEITEM: "AXRow",
          T_SPLIT: "AXMenuButton", T_SLIDER: "AXSlider", T_DOC: "AXTextArea"}
 PATTERN_TEXT = 10014
+
+
+class MonitorInfo(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("screen", wintypes.RECT), ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
+
+
+user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+user32.MonitorFromWindow.restype = wintypes.HMONITOR
+user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MonitorInfo)]
 SHELL = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow"}
 user32.WindowFromPoint.argtypes = [wintypes.POINT]
 user32.WindowFromPoint.restype = wintypes.HWND
@@ -238,6 +247,29 @@ class WindowsDesktop:
             user32.ShowWindow(hwnd, 9)
             user32.SetWindowPos(hwnd, None, *rect, 0x0014)
             time.sleep(0.15)
+
+    def fit(self, hwnd: int) -> None:
+        """A window that hangs over the edge of the screen comes back inside: a button there can't be pressed."""
+        win = self._win(hwnd)
+        if win is None or win.minimized or user32.IsZoomed(hwnd):
+            return
+        monitor = user32.MonitorFromWindow(hwnd, 2)
+        info = MonitorInfo(ctypes.sizeof(MonitorInfo))
+        if not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            return
+        left, top, right, bottom = info.work.left, info.work.top, info.work.right, info.work.bottom
+        edge = 12  # Windows' own invisible frame around a window
+        if win.x >= left - edge and win.y >= top - edge and win.x + win.w <= right + edge and win.y + win.h <= bottom + edge:
+            return
+        w, h = min(win.w, right - left), min(win.h, bottom - top)
+        user32.SetWindowPos(hwnd, None, max(left, min(win.x, right - w)), max(top, min(win.y, bottom - h)), w, h, 0x0014)
+        time.sleep(0.15)
+
+    def page_box(self, hwnd: int) -> tuple[int, int, int, int] | None:
+        """Where the page itself is in a browser window, without the browser's own buttons."""
+        found = [i for i in (self._info(e) for e in self._find(hwnd, (T_DOC,))) if i]
+        best = max(found, key=lambda i: i["w"] * i["h"], default=None)
+        return (best["x"], best["y"], best["w"], best["h"]) if best else None
 
     # ---------------------------------------------------------------- opening
     def _start_apps(self) -> list[tuple[str, str]]:

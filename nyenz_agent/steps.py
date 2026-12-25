@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import time
 from pathlib import Path
@@ -11,6 +10,7 @@ from urllib.parse import urlsplit
 
 from . import accounts, agent, care
 from .desktop.base import DesktopError, StopRun, Win
+from .paths import user_folder
 from .reading import (
     AnswerWatch,
     broke,
@@ -28,7 +28,7 @@ from .reading import (
 from .store import data_dir, read_json, write_json
 
 KINDS = {"open", "send", "read", "paste", "press", "copy", "wait", "me", "do", "button", "popups", "type", "signin", "signout", "attach", "tofile", "download"}
-LIMITS = {"text": 50_000, "what": 500, "window": 60, "save": 60, "message": 500, "keys": 40, "browser": 20, "profile": 80, "slot": 14, "note": 400, "account": 80}
+LIMITS = {"text": 50_000, "what": 3000, "window": 60, "save": 60, "message": 500, "keys": 40, "browser": 20, "profile": 80, "slot": 14, "note": 400, "account": 80}
 FLAGS = ("enter", "optional", "ask")  # press Enter after; go on when the button isn't there; ask before doing it
 WORDS = {"who": {"me", "skip"}, "take": {"code", "panel"}, "pick": {"last"}}
 MAX_STEPS = 200
@@ -187,6 +187,7 @@ def bring(ctx, win: Win) -> Win:
     ctx.hold_for_person()
     if not ctx.desk.focus(win.hwnd):
         raise StepFailed(f'I could not bring "{win.title}" to the front.')
+    ctx.desk.fit(win.hwnd)
     return ctx.desk.window(win.hwnd) or win
 
 
@@ -492,9 +493,9 @@ def do_read(ctx, step: dict) -> None:
             if ctx.runner.turns != turn:  # another task was in front meanwhile: look again before believing it is finished
                 bring(ctx, win)
                 ctx.sleep(1.5)
-                had = watch.answer
-                watch.feed(ctx.desk.page_text(win.hwnd), any(is_stop_button(n) for n in ctx.desk.names(win.hwnd)), time.monotonic())
-                if watch.answer != had:
+                had, busy = watch.answer, any(is_stop_button(n) for n in ctx.desk.names(win.hwnd))
+                watch.feed(ctx.desk.page_text(win.hwnd), busy, time.monotonic())
+                if busy or watch.answer != had:
                     continue
             if details == "more" and more < 5 and _press(ctx, win, is_continue_button):
                 more += 1
@@ -573,12 +574,12 @@ def do_type(ctx, step: dict, win: Win) -> None:
 
 def _quietly(ctx, win: Win, b: dict) -> bool:
     """The person is using the mouse: press through Windows instead. Counts only when the window really changed."""
-    before = agent.screen_mark(ctx.desk.look(win.hwnd, picture=False)), ctx.desk.page_text(win.hwnd)
+    before = agent.page_mark(ctx, win.hwnd)
     if not ctx.desk.press_quietly(b):
         return False
     for _ in range(4):
         ctx.sleep(0.4)
-        if ctx.desk.window(win.hwnd) is None or (agent.screen_mark(ctx.desk.look(win.hwnd, picture=False)), ctx.desk.page_text(win.hwnd)) != before:
+        if ctx.desk.window(win.hwnd) is None or agent.page_mark(ctx, win.hwnd) != before:
             ctx.log(f"Pressed {b['name'].strip()[:60]} without your mouse")
             return True
     return False
@@ -586,8 +587,7 @@ def _quietly(ctx, win: Win, b: dict) -> bool:
 
 # -------------------------------------------------------------------- files
 def results_dir() -> Path:
-    base = Path.home() / "Documents"
-    folder = (base if base.is_dir() and not os.environ.get("NYENZ_AGENT_HOME") else data_dir()) / "Nyenz Automation Agent"
+    folder = user_folder("Documents") / "Nyenz Automation Agent"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 
@@ -628,11 +628,12 @@ def _all_words(ctx, win: Win) -> str:
 
 
 def do_tofile(ctx, step: dict) -> None:
-    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", step.get("what") or "Answer").strip(" .") or "Answer"
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", step.get("what") or "Answer")
+    name = " ".join(name.split()).strip(" .") or "Answer"
     stem, dot, end = name.rpartition(".")
     if not dot or not re.fullmatch(r"\w{1,8}", end):
         stem, end = name, "txt"
-    if f".{end.lower()}" in {".exe", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".msi", ".scr", ".com", ".lnk", ".reg", ".hta", ".wsf"} and end.lower() != "js":
+    if f".{end.lower()}" in {".exe", ".bat", ".cmd", ".ps1", ".vbs", ".msi", ".scr", ".com", ".lnk", ".reg", ".hta", ".wsf"}:
         raise StepFailed("For safety I don't make files that can run by themselves. Use another ending, such as .txt or .html.")
     path, n = results_dir() / f"{stem}.{end}", 2
     while path.exists():  # an older file is never written over
@@ -642,16 +643,24 @@ def do_tofile(ctx, step: dict) -> None:
     ctx.log(f"Saved as {path}", "good")
 
 
+def downloads() -> dict[Path, int]:
+    """The finished files in the Downloads folder and their sizes."""
+    out = {}
+    for p in user_folder("Downloads").glob("*"):
+        try:
+            if p.is_file() and p.suffix.lower() not in {".crdownload", ".part", ".tmp"}:
+                out[p] = p.stat().st_size
+        except OSError:
+            continue  # renamed at this very moment
+    return out
+
+
 def do_download(ctx, step: dict, win: Win) -> None:
-    folder = Path.home() / "Downloads"
-    if os.environ.get("NYENZ_AGENT_DOWNLOADS"):
-        folder = Path(os.environ["NYENZ_AGENT_DOWNLOADS"])
-    there = lambda: {p: p.stat().st_size for p in folder.glob("*") if p.is_file() and p.suffix.lower() not in {".crdownload", ".part", ".tmp"}}  # noqa: E731
-    before = set(there())
+    before = set(downloads())
     do_button(ctx, step, win)
     end, sizes = time.monotonic() + ctx.patience(300), {}
     while time.monotonic() < end:
-        now = {p: size for p, size in there().items() if p not in before}
+        now = {p: size for p, size in downloads().items() if p not in before}
         if now and now == sizes:
             path = max(now, key=lambda p: p.stat().st_mtime)
             ctx.save_text(step.get("save") or "Download", str(path), show=False)
@@ -794,6 +803,11 @@ def by_person(ctx, step: dict) -> None:
         if not got:
             raise StepFailed("There is nothing copied yet. Select the text, press Ctrl+C, then press I did it.")
         ctx.save_text(step.get("save") or label or "Copied", got)
+    elif step["kind"] == "download":
+        fresh = [p for p in downloads() if time.time() - p.stat().st_mtime < 1800]
+        if not fresh:
+            raise StepFailed("I see no new file in your Downloads folder.")
+        ctx.save_text(step.get("save") or "Download", str(max(fresh, key=lambda p: p.stat().st_mtime)), show=False)
 
 
 __all__ = ["StepFailed", "StopRun", "chat_steps", "by_person", "clean", "describe", "do"]

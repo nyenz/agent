@@ -2,12 +2,21 @@
 
 All notable changes. Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [1.5.0] - 2026-12-25
+## [1.6.0] - 2026-12-25
 
 ### Added
+- **Two tasks at once**: while one task waits for an answer, the next one starts. Only one ever has the mouse, and each finds its own windows again. A switch in Settings turns it off.
+- **Leave me the mouse**: while you use the mouse, buttons are pressed through Windows, without moving it, where that works. When it needs the mouse for longer it tells you.
+- **Remember what I did**: when you take over a step in a saved task, the app looks how you do it and offers to do it that way next time.
+- **Files**: new steps to attach files to a chat, to download a file and wait for it, and to save an answer as a file. An older file is never written over.
+- **Side panel**: "Wait for the answer" can take what a side panel holds, such as a page Claude made.
 - **Accounts page**: add as many accounts as you have, with the site, Gmail, free or paid, and browser profile. New steps **Sign in** and **Sign out**, and the Chats page can use an account. Accounts that share a browser profile are changed by signing out and in with Google. Passwords, codes and Google's own questions stay yours.
 - **Limit timers**: when a site says an account is used up, the time is read ("resets 3 PM", "Monday at 9 AM", "in 2 hours"), shown on the account, and the task goes on by itself then. The rest of the task is done first. You are told when an account should be ready, also after the laptop was off.
 - **Laptop page**: how full the laptop is in one sentence, processor, memory, graphics chip, disk, the programs heaviest first, and what this app takes on the disk. The status bar says so when the memory is almost full.
+
+### Fixed
+- A window that hangs over the edge of the screen is moved back inside before anything is pressed in it.
+- Enter counts as working only when the page itself changes, not when the browser changes its own buttons.
 
 ## [1.4.1] - 2026-12-25
 

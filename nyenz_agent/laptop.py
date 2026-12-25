@@ -133,7 +133,8 @@ class Laptop:
     def _family() -> set[int]:
         try:
             me = psutil.Process(os.getpid())
-            return {me.pid, *(c.pid for c in me.children(recursive=True))}
+            own = {me.name().lower(), "msedgewebview2.exe"}  # a browser it opened for a task is not the app itself
+            return {me.pid, *(c.pid for c in me.children(recursive=True) if c.name().lower() in own)}
         except psutil.Error:
             return {os.getpid()}
 

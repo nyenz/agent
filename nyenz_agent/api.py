@@ -99,7 +99,8 @@ class Api:
             runs = sorted(r.items.values(), key=lambda i: i["created"], reverse=True)[:200]
             rows = [{k: run.get(k) for k in
                      ("id", "name", "status", "at", "now", "error", "ask", "created", "ended", "source", "step_since", "learned", "wake_at")} 
-                    | {"total": len(run["steps"]), "can_keep": self._can_keep(run), "can_learn": bool(run.get("way")) and len(run["steps"]) == 1 and run["status"] == "done"}
+                    | {"total": len(run["steps"]), "can_keep": self._can_keep(run),
+                       "can_learn": bool(run.get("way")) and len(run["steps"]) == 1 and run["status"] == "done"}
                     for run in runs]
             rows = copy.deepcopy(rows)
         test = {k: v for k, v in self._test.items() if k != "stop"} if self._test else None
@@ -335,7 +336,7 @@ class Api:
 
     @staticmethod
     def _can_keep(run: dict) -> bool:
-        return bool(run.get("mine")) and not run.get("kept_mine") and (str(run.get("source", "")).startswith("task:") or run.get("source") == "task")
+        return bool(run.get("mine")) and not run.get("kept_mine") and run["status"] == "done" and str(run.get("source", "")).startswith("task:")
 
     @call
     def keep_mine(self, run_id):
@@ -344,18 +345,13 @@ class Api:
         if not self._can_keep(run):
             raise ValueError("There is nothing to remember from this task.")
         plain = lambda s: {k: v for k, v in s.items() if k not in ("who", "after")}  # noqa: E731
-        if run["source"] == "task":
-            says = run["steps"][0]["text"]
-            item = learn.known_task(says, self._tasks.all()) or {}
-            item.update(name=run["name"], says=says[:300], steps=[s for m in run["mine"] for s in m["steps"]])
-        else:
-            item = self._tasks.get(run["source"].removeprefix("task:"))
-            if item is None:
-                raise ValueError("That saved task was deleted.")
-            for m in run["mine"]:
-                at = next((i for i, s in enumerate(item["steps"]) if plain(s) == plain(m["instead"])), None)
-                if at is not None:
-                    item["steps"][at : at + 1] = m["steps"]
+        item = self._tasks.get(run["source"].removeprefix("task:"))
+        if item is None:
+            raise ValueError("That saved task was deleted.")
+        for m in run["mine"]:
+            at = next((i for i, s in enumerate(item["steps"]) if plain(s) == plain(m["instead"])), None)
+            if at is not None:
+                item["steps"][at : at + 1] = m["steps"]
         item["steps"] = steps_mod.clean(item["steps"])
         saved = self._tasks.save(item)
         run["kept_mine"] = True
@@ -365,12 +361,12 @@ class Api:
     @call
     def choose_file(self):
         if self._window is None:
-            return {"path": ""}
+            return {"paths": ""}
         import webview
 
         kind = getattr(webview, "FileDialog", None)
         chosen = self._window.create_file_dialog(kind.OPEN if kind else webview.OPEN_DIALOG, allow_multiple=True)
-        return {"path": "\n".join(chosen or [])}
+        return {"paths": "\n".join(chosen or [])}
 
     # ------------------------------------------------------------ saved tasks
     @call

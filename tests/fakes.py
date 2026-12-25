@@ -59,6 +59,12 @@ class FakeDesktop:
         self.front = page.win.hwnd
         return page.win
 
+    def fit(self, hwnd):
+        pass
+
+    def page_box(self, _hwnd):
+        return None
+
     def press_quietly(self, control):
         page = next(p for p in self.pages.values() if any(x[0] == control["name"] for x in p.extras))
         self.quiet_presses = [*getattr(self, "quiet_presses", []), control["name"]]

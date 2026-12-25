@@ -16,6 +16,7 @@ from .brains import BrainError, Brains
 from .desktop.base import DesktopError, StopRun
 from .freefall.act.interrupt import UserInputMonitor
 from .freefall.safety.killswitch import KillSwitch
+from .reading import same_answer
 from .store import Folder, Settings
 
 log = logging.getLogger(__name__)
@@ -48,6 +49,7 @@ class Ctx:
         self.stop = threading.Event()
         self.answer: str | None = None
         self.front = 0  # the window this task last had in front
+        self.has, self.wants = False, False  # the screen: only one task has it
         self.windows = runner.kept.setdefault(run["id"], {})  # a task that waited finds its own windows again
 
     @property
@@ -110,12 +112,6 @@ class Ctx:
             yield
         finally:
             self.runner.take(self)
-
-    def covered(self) -> bool:
-        """True once after another task had the screen: this task's windows may have been hidden and asleep."""
-        now, self.turn = self.runner.turns, getattr(self, "turn", 0)
-        was, self.turn = self.turn, now
-        return now != was
 
     def log(self, text: str, tone: str = "") -> None:
         with self.runner.lock:
@@ -358,7 +354,7 @@ class Runner:
 
     def others_waiting(self, run_id: str) -> bool:
         with self.lock:
-            return any(r["status"] == "queued" for key, r in self.items.items() if key != run_id)
+            return any(r["status"] == "queued" for key, r in self.items.items() if key != run_id) or any(job.wants for job in list(self.jobs.values()))
 
     # ------------------------------------------------------------ the person and the computer
     def is_locked(self) -> bool:
@@ -411,29 +407,33 @@ class Runner:
     # ------------------------------------------------------------ sharing the screen
     def take(self, ctx: Ctx) -> None:
         """Wait for the screen. When another task had it meanwhile, this task's own window comes back to the front."""
-        if ctx.stop.is_set() or self.stop_flag.is_set():
-            self.screen.acquire()  # only to give it back in order
-        else:
-            told = False
+        ctx.wants, told = True, False
+        try:
             while not self.screen.acquire(timeout=0.2):
+                if ctx.stop.is_set() or self.stop_flag.is_set():
+                    raise StopRun
                 if not told:
                     ctx.status("Waiting for the other task to finish its step")
                     told = True
-                if ctx.stop.is_set() or self.stop_flag.is_set():
-                    self.screen.acquire()
-                    break
-        with self.lock:
-            if self._had != ctx.run["id"]:
-                self.turns += 1
-            changed, self._had = self._had not in ("", ctx.run["id"]), ctx.run["id"]
-            self.current, self.names = ctx.run["id"], ctx.windows
+        finally:
+            ctx.wants = False
+        changed = self._got(ctx)
         self.bump()
-        if changed and ctx.front and not ctx.stop.is_set() and self.desk.window(ctx.front):
+        if changed and ctx.front and self.desk.window(ctx.front):
             self.desk.focus(ctx.front)
+
+    def _got(self, ctx: Ctx) -> bool:
+        """This task has the screen now. True when another one had it before."""
+        with self.lock:
+            changed, self._had = self._had not in ("", ctx.run["id"]), ctx.run["id"]
+            self.turns += changed
+            ctx.has, self.current, self.names = True, ctx.run["id"], ctx.windows
+        return changed
 
     def let_go(self, ctx: Ctx) -> None:
         front = self.desk.foreground()
         ctx.front = front.hwnd if front else ctx.front
+        ctx.has = False
         self.screen.release()
         self.wake.set()
 
@@ -462,10 +462,8 @@ class Runner:
             with self.lock:
                 first = not self.jobs
                 self.jobs[run["id"]] = ctx
-                run["status"], self.current, self.names = "running", run["id"], ctx.windows
-                if self._had != run["id"]:
-                    self.turns += 1
-                self._had = run["id"]
+                run["status"] = "running"
+                self._got(ctx)
             if first:
                 self._watch()
             threading.Thread(target=self._job, args=(ctx,), name=f"task-{run['id']}", daemon=True).start()
@@ -490,7 +488,8 @@ class Runner:
                     self.current = next(iter(self.jobs), "")
             if last:
                 self._unwatch()
-            self.screen.release()
+            if ctx.has:
+                self.screen.release()
             self.bump()
             self.wake.set()
 
@@ -579,20 +578,34 @@ class Runner:
         """Ask the person, and look how they do it, so it can be kept for next time."""
         watcher = None
         if self.watch_input or self.can_watch:
-            watcher = learn.Recorder(self.desk)
-            front = self.desk.foreground()
-            watcher.know({hwnd: label for label, hwnd in ctx.windows.items()} | ({front.hwnd: next((k for k, v in ctx.windows.items() if v == front.hwnd), "")} if front else {}))
+            watcher, front = learn.Recorder(self.desk), self.desk.foreground()
+            known = {hwnd: label for label, hwnd in ctx.windows.items()}
+            if front:
+                known.setdefault(front.hwnd, "")
+            watcher.know(known)
             watcher.start()
         try:
             told = ctx.need_person(kind, message) or "done"
         finally:
             steps = watcher.stop() if watcher else []
         if told == "done" and steps:
-            try:
-                ctx.run.setdefault("mine", []).append({"instead": step, "steps": steps_mod.clean(steps)})
-            except ValueError:
-                log.info("What the person did could not be written as steps")
+            self._keep_how(ctx, step, steps)
         return told
+
+    def _keep_how(self, ctx: Ctx, step: dict, steps: list[dict]) -> None:
+        try:
+            steps = steps_mod.clean(steps)
+            words = steps_mod.fill(step.get("text", ""), ctx.saved)
+        except (ValueError, steps_mod.StepFailed):
+            log.info("What the person did could not be written as steps")
+            return
+        for s in steps:  # typed what the step says, so next time it follows the step's own text again
+            if words and s.get("text") and same_answer(s["text"], words):
+                s["text"] = step["text"]
+        if step["kind"] == "do" and len(ctx.run["steps"]) == 1:
+            ctx.run["way"] = [*ctx.run.get("way", []), *steps]  # the AI's part and the person's part: "Remember this way" keeps both
+        else:
+            ctx.run.setdefault("mine", []).append({"instead": step, "steps": steps})
 
     def _wait_for_limit(self, ctx: Ctx, exc: steps_mod.LimitReached) -> bool:
         """The site says when this account can go on: do the rest of the task first, then ask again at that time."""

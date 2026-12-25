@@ -43,9 +43,7 @@ Done in 1.4: Show me once, Remember this way, tasks started by their words.
 Done in 1.5: Accounts (`accounts.py`, one card per site), Sign in / Sign out steps, limit timers, Laptop page (`laptop.py`).
 How signing in is made likely to work: a profile per account needs no signing in at all; a shared one goes menu, then the site's sign-out page, then the person. Gemini opens with `?authuser=gmail` and never signs out. Never hop between free accounts to get around a limit.
 
-**1.6**
-- Copy from a side panel (Claude artifacts), uploading and saving files.
-- Another task while one waits for a chat. Pressing without moving the mouse. Learning from "I did it".
+Done in 1.6 (1.5 was never published by itself): tasks side by side (`Runner.take` / `let_go` and `ctx.away()`: only the task that has the screen may click or type), quiet presses (`press_quietly`), attach / download / save as a file, side panel, "Remember what I did" (`Runner._keep_how`, `Api.keep_mine`).
 
 **1.7**
 - Talking to it (speech to text on the laptop).

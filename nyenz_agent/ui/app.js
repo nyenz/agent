@@ -29,8 +29,8 @@ const STATUS = {
   queued: ["In line", "wait"], running: ["Working", "good"], needs_you: ["Needs you", "wait"], parked: ["Waiting for you", "wait"], sleeping: ["Waits for a limit", "wait"],
   done: ["Finished", "good"], failed: ["Stopped by a problem", "bad"], stopped: ["Stopped", "quiet"],
 };
-const STEP_ICON = { open: "app-window", send: "send", read: "message-square-text", paste: "clipboard-paste", press: "keyboard", copy: "copy", wait: "clock", me: "hand", do: "sparkles", button: "mouse-pointer-2", popups: "x", type: "pencil", signin: "log-in", signout: "log-out" };
-const STEP_WORD = { open: "Open", send: "Ask", read: "Wait for answer", paste: "Paste", press: "Press keys", copy: "Copy", wait: "Wait", me: "Your turn", do: "Do", button: "Press button", popups: "Close pop-ups", type: "Type", signin: "Sign in", signout: "Sign out" };
+const STEP_ICON = { open: "app-window", send: "send", read: "message-square-text", paste: "clipboard-paste", press: "keyboard", copy: "copy", wait: "clock", me: "hand", do: "sparkles", button: "mouse-pointer-2", popups: "x", type: "pencil", signin: "log-in", signout: "log-out", attach: "paperclip", tofile: "save", download: "download" };
+const STEP_WORD = { open: "Open", send: "Ask", read: "Wait for answer", paste: "Paste", press: "Press keys", copy: "Copy", wait: "Wait", me: "Your turn", do: "Do", button: "Press button", popups: "Close pop-ups", type: "Type", signin: "Sign in", signout: "Sign out", attach: "Attach", tofile: "Save file", download: "Download" };
 const OPEN = ["queued", "running", "needs_you", "parked", "sleeping"];
 const runs = () => S.runs;
 const waiting = () => runs().filter((r) => r.ask).length;
@@ -56,7 +56,8 @@ const span = (s) => { s = Math.max(0, Math.round(s)); return s < 60 ? `${s} s` :
 let statusSeen = "";
 function nowLine() {
   const r = nowRun(), wait = asks()[0], line = runs().filter((x) => x.status === "queued").length, now = Date.now() / 1000;
-  const more = line ? `${line} more in line` : "";
+  const side = runs().filter((x) => x.status === "running" && x.id !== S.current).length;
+  const more = [side && `${side} more open`, line && `${line} in line`].filter(Boolean).join(", ");
   if (S.recording) { const n = S.recording.steps.length; return { tone: "bad", ic: "circle-dot", head: "Watching you", what: n ? `${n} ${n === 1 ? "step" : "steps"} so far. Last: ${S.recording.steps.at(-1)}` : "Do the job once, the way you always do it", act: ["I am done", "watched"] }; }
   if (wait && (!r || r.id === wait.id)) return { tone: "wait", ic: "hand", head: "Waiting for you", what: `${wait.name}: ${wait.ask.message}`, time: span(now - wait.ask.since), act: page === "desk" ? null : ["Show", "desk"] };
   if (S.paused) return { tone: "wait", ic: "pause", head: "Paused", what: r ? `${r.name}, at step ${Math.min(r.at + 1, r.total)} of ${r.total}` : line ? `${line} ${line === 1 ? "task waits" : "tasks wait"} until you press Go on` : "New tasks wait until you press Go on", act: ["Go on", "go"] };
@@ -64,7 +65,7 @@ function nowLine() {
   const last = runs().filter((x) => x.ended && now - x.ended < 900 && !OPEN.includes(x.status)).sort((a, b) => b.ended - a.ended)[0];
   const nap = runs().filter((x) => x.status === "sleeping").sort((a, b) => a.wake_at - b.wake_at)[0];
   if (nap) return { tone: "wait", ic: "clock", head: "Waiting for a limit", what: `${nap.name} goes on by itself at about ${when(nap.wake_at)}`, act: ["Try now", "nap", nap.id] };
-  if (last) return { tone: last.status === "done" ? "good" : last.status === "failed" ? "bad" : "", ic: last.status === "done" ? "check" : "square", head: last.status === "done" ? "Finished" : "Stopped", what: last.name + (last.error ? ": " + last.error : ""), act: last.can_learn && !last.learned ? ["Remember this way", "keep", last.id] : ["Open", "answers", last.id] };
+  if (last) return { tone: last.status === "done" ? "good" : last.status === "failed" ? "bad" : "", ic: last.status === "done" ? "check" : "square", head: last.status === "done" ? "Finished" : "Stopped", what: last.name + (last.error ? ": " + last.error : ""), act: last.can_learn && !last.learned ? ["Remember this way", "keep", last.id] : last.can_keep ? ["Remember what I did", "mine", last.id] : ["Open", "answers", last.id] };
   return { tone: "", ic: "circle-help", head: "Ready", what: S.brain.ready ? "Write a task below" : "Write a task below. For more than simple commands, download a brain on the AI brain page" };
 }
 function drawStatus() {
@@ -75,13 +76,14 @@ function drawStatus() {
   if (same && old) { old.textContent = n.time || ""; return; } // only the clock moved: the buttons stay as they are
   box.dataset.key = JSON.stringify({ ...n, time: 0 });
   box.className = "status " + n.tone;
-  const run = { nap: async () => { await ask("wake_now", n.act[2]); await refresh(); }, watched: stopWatching, keep: () => keepWay(n.act[2]), desk: () => go("desk"), answers: () => { openRun = n.act[2]; go("answers"); }, go: async () => { await ask("pause", false); await refresh(); }, stop: async () => { const r = nowRun(); if (r) await ask("stop", r.id); await refresh(); } };
+  const run = { nap: async () => { await ask("wake_now", n.act[2]); await refresh(); }, watched: stopWatching, keep: () => keepWay(n.act[2]), mine: () => keepMine(n.act[2]), desk: () => go("desk"), answers: () => { openRun = n.act[2]; go("answers"); }, go: async () => { await ask("pause", false); await refresh(); }, stop: async () => { const r = nowRun(); if (r) await ask("stop", r.id); await refresh(); } };
   box.replaceChildren(...[n.ic ? icon(n.ic) : h("i", { class: "live" }), h("b", {}, n.head), h("span", { class: "what" }, n.what), h("span", { class: "mono" }, n.time || ""),
     n.act && btn(n.act[0], run[n.act[1]], { small: true, kind: n.tone === "wait" ? "main-b" : "", title: null })].filter(Boolean));
 }
 
 // ------------------------------------------------------------------ learning a job
 async function keepWay(id) { const r = await ask("remember", id); if (!r.ok) return; await refresh(); toast("Remembered. The same words now do it without thinking.", "good", { name: "See the steps", run: () => { wantTask = r.task.id; go("tasks"); } }); }
+async function keepMine(id) { const r = await ask("keep_mine", id); if (!r.ok) return; await refresh(); toast("Remembered. Next time I do that step the way you did.", "good", { name: "See the steps", run: () => { wantTask = r.task.id; go("tasks"); } }); }
 async function watch() { if ((await ask("record")).ok) await refresh(); }
 async function stopWatching() {
   const r = await ask("stop_record"); await refresh();
@@ -250,6 +252,7 @@ const KINDS = {
   do: ["Do something (AI)", "Say it in your own words"], open: ["Open", "A website, app or folder"], send: ["Ask a chat", "Paste a question and send it"], read: ["Wait for the answer", "Save what the chat answers"],
   button: ["Press a button", "By its name, such as Log out"], popups: ["Close pop-ups", "Not now, No thanks, Reject all"],
   type: ["Type in a box", "By its name, such as Search"], signin: ["Sign in", "With one of your accounts"], signout: ["Sign out", "Of one of your accounts"],
+  attach: ["Attach files", "Put files into a chat"], download: ["Download", "Press Download and wait for the file"], tofile: ["Save as a file", "Write saved text to a file"],
   copy: ["Copy", "Save selected text"], paste: ["Paste text", "Where the cursor is"], press: ["Press keys", "Such as ctrl+t"], wait: ["Wait", "Some seconds"], me: ["Wait for me", "I do something myself"],
 };
 let draft = null, savedCopy = "";
@@ -283,7 +286,7 @@ function editor(draw, load, edit) {
   const title = input(draft.name, (v) => (draft.name = v), { place: "Example: Morning windows", max: 80 });
   const says = field("Other words that start it (its name always does)", input(draft.says, (v) => (draft.says = v), { place: "Example: log out of ChatGPT", max: 300 }));
   const save = async () => { if (!draft.name.trim()) { wrong(title, "Give the task a name."); return null; } const r = await ask("save_task", draft); if (!r.ok) return null; draft = structuredClone(r.task); savedCopy = JSON.stringify(draft); toast("Saved."); await load(); return draft; };
-  const start = async () => { const t = changed() || !draft.id ? await save() : draft; if (!t) return; const r = await ask("start_steps", t.name, t.steps); if (r.ok) await added(r.id); };
+  const start = async () => { const t = changed() || !draft.id ? await save() : draft; if (!t) return; const r = await ask("start_steps", t.name, t.steps, t.id || ""); if (r.ok) await added(r.id); };
   const remove = async () => { const t = draft; await ask("delete_task", t.id); edit(null); await load(); toast(`Deleted ${t.name}.`, "good", { name: "Bring it back", run: async () => { await ask("restore_task", t.id); if (page === "tasks") await load(); } }); };
   const move = (i, by) => { const [s] = draft.steps.splice(i, 1); draft.steps.splice(i + by, 0, s); draw(); };
   return [h("div", { class: "title" }, h("div", {}, title), draft.id && btn("Delete", remove, { ic: "trash-2" }), !draft.id && btn("Close", async () => { if (await mayLeave()) edit(null); }, { ic: "x" }), btn("Save", save, { ic: "save" }), btn("Start", start, { kind: "main-b", ic: "play" })),
@@ -315,10 +318,13 @@ function stepFields(s, names, draw) {
       s.browser && many(s) > 0 && profileField(browserOf(s), s.profile, (v) => (s.profile = v))],
     button: () => [win(), text("The button's name", "what", "Example: Log out", { max: 80 }), field("Or choose it", findButton((v) => { s.what = v; draw(); })), field("If there are more", pick(s.pick || "", [{ id: "", name: "The first" }, { id: "last", name: "The last" }], (v) => (s.pick = v))), tick("optional", "Go on if it isn't there")],
     popups: () => [win()],
+    attach: () => [win("Which chat"), field("Or choose them", btn("Choose files", async () => { const r = await ask("choose_file"); if (r.ok && r.paths) { s.what = r.paths; draw(); } }, { ic: "paperclip" })), text("Files", "what", "One file on each line. {{Download}} is the file downloaded before", { area: true, wide: true })],
+    download: () => [win(), text("The button's name", "what", "Example: Download", { max: 80 }), field("Or choose it", findButton((v) => { s.what = v; draw(); })), text("Save where it is as", "save", "Download", { max: 60 })],
+    tofile: () => [text("File name", "what", "Example: Answer.txt", { max: 80, hint: "Goes to Documents, Nyenz Automation Agent. An older file is never written over." }), text("What goes in it", "text", "{{ChatGPT}}", { area: true, wide: true })],
     signin: () => [account(), text("Call this window", "window", "Example: ChatGPT", { max: 60 }), placeField()], signout: () => [account(), win()],
     type: () => [win(), text("The box's name", "what", "Empty: where the cursor is", { max: 80 }), tick("enter", "Press Enter after"), text("Text", "text", "", { area: true, wide: true })],
     send: () => [win("Which chat"), text("Question", "text", "", { area: true, wide: true })],
-    read: () => [win("Which chat"), text("Save the answer as", "save", s.window || "Answer", { max: 60 }), field("What to take", pick(s.take || "", [{ id: "", name: "The whole answer" }, { id: "code", name: "Only the code" }], (v) => (s.take = v)))],
+    read: () => [win("Which chat"), text("Save the answer as", "save", s.window || "Answer", { max: 60 }), field("What to take", pick(s.take || "", [{ id: "", name: "The whole answer" }, { id: "code", name: "Only the code" }, { id: "panel", name: "The side panel", about: "Such as Claude's artifact beside the chat" }], (v) => (s.take = v)))],
     copy: () => [win(), field("Copy", pick(s.what || "selection", [{ id: "selection", name: "What is selected" }, { id: "all", name: "Everything (Ctrl+A)" }, { id: "clipboard", name: "What a Copy button copied" }], (v) => (s.what = v))), text("Save as", "save", "Copied", { max: 60 })],
     paste: () => [win(), tick("enter", "Press Enter after"), text("Text", "text", "", { area: true, wide: true })], press: () => [win(), text("Keys", "keys", "ctrl+t", { max: 40 })],
     wait: () => [field("Seconds", input(String(s.seconds || 5), (v) => (s.seconds = parseInt(v.replace(/\D/g, ""), 10) || 0), { max: 5 }))],
@@ -341,7 +347,7 @@ function drawAnswers() {
     const open = OPEN.includes(run.status), id = run.id, names = [...run.order, ...(run.saved.Result && !run.order.includes("Result") ? ["Result"] : [])];
     right.replaceChildren(h("div", { class: "title" }, h("div", {}, h("h1", {}, run.name), h("p", { class: STATUS[run.status][1] }, STATUS[run.status][0] + (run.error ? ": " + run.error : ""))),
       run.status === "sleeping" && btn("Try now", async () => { await ask("wake_now", id); await refresh(); }, { ic: "play", kind: "main-b" }), open && btn("Stop", async () => { await ask("stop", id); await refresh(); }, { ic: "square" }), ["failed", "stopped"].includes(run.status) && btn("Go on from this step", () => again(false), { kind: "main-b", ic: "play" }),
-      !open && btn("Do it all again", () => again(true), { ic: "refresh-cw" }), run.way?.length > 0 && run.status === "done" && !run.learned && btn("Remember this way", async () => { await keepWay(id); seen = ""; redraw(); }, { ic: "brain" }), run.order.length > 0 && btn("Save as a file", async () => { const r = await ask("export", id); if (r.ok && r.path) toast("Saved: " + r.path); }, { ic: "save" }),
+      !open && btn("Do it all again", () => again(true), { ic: "refresh-cw" }), run.way?.length > 0 && run.status === "done" && !run.learned && btn("Remember this way", async () => { await keepWay(id); seen = ""; redraw(); }, { ic: "brain" }), runs().find((r) => r.id === id)?.can_keep && btn("Remember what I did", async () => { await keepMine(id); seen = ""; redraw(); }, { ic: "brain" }), run.order.length > 0 && btn("Save as a file", async () => { const r = await ask("export", id); if (r.ok && r.path) toast("Saved: " + r.path); }, { ic: "save" }),
       !open && btn("Delete", async () => { if (!(await ask("delete_run", id)).ok) return; openRun = ""; await refresh(); toast("Deleted.", "good", { name: "Bring it back", run: async () => { await ask("restore_run", id); await refresh(); } }); }, { ic: "trash-2" })),
     names.length > 0 && h("div", { class: "answers" }, names.map((n) => h("article", { class: "answer" }, h("header", {}, h("h3", {}, n), btn("Copy", async () => { if ((await ask("copy_text", run.saved[n])).ok) toast("Copied."); }, { ic: "copy", small: true })), h("pre", { tabindex: "0" }, run.saved[n])))),
     h("section", { class: "card fold" + (logOpen || !names.length ? " open" : "") }, h("button", { "aria-expanded": String(logOpen || !names.length), onclick: () => { logOpen = !(logOpen || !names.length); draw(); } }, icon("chevron-down"), "What happened"), (logOpen || !names.length) && h("div", { class: "log" }, run.log.map(logLine))));
@@ -485,13 +491,13 @@ function drawSettings() {
   const browserBox = h("div", { style: "display:contents" });
   ask("browsers").then((r) => { installed = r.browsers || []; browserBox.replaceChildren(choose("browser", "Browser for websites", "Choose the one where you are signed in.", [{ id: "", name: "First one found" }, ...installed.map((b) => ({ id: b.id, name: b.name }))])); });
   return [h("h1", {}, "Settings"), h("div", { class: "cols" },
-    h("section", { class: "card" }, h("h2", {}, "While it works"), h("div", {}, flip("start_with_windows", "Start with Windows", "Starts quietly beside the clock and goes on with open tasks."), flip("close_popups", "Close pop-ups by itself", "Only harmless ones: Not now, No thanks, Reject all."), flip("keep_awake", "Keep the laptop awake", "Only while a task runs. The screen stays on too, so Windows does not lock itself."),
+    h("section", { class: "card" }, h("h2", {}, "While it works"), h("div", {}, flip("start_with_windows", "Start with Windows", "Starts quietly beside the clock and goes on with open tasks."), flip("side_by_side", "Use the waiting time", "While one task waits for an answer, the next one may start. Only one ever uses the mouse."), flip("quiet", "Leave me the mouse", "While you use the mouse, buttons are pressed without it where Windows allows that."), flip("close_popups", "Close pop-ups by itself", "Only harmless ones: Not now, No thanks, Reject all."), flip("keep_awake", "Keep the laptop awake", "Only while a task runs. The screen stays on too, so Windows does not lock itself."),
       choose("park_minutes", "Wait for me", "After this long I start the next task and keep my question open.", num([1, 5, 10, 30, 60], "min")), choose("ai_max_turns", "Most AI steps in one task", "Stops a task that is going nowhere.", num([10, 20, 40, 60], "steps")), browserBox)),
     h("div", { class: "stack" }, h("section", { class: "card" }, h("h2", {}, "Look"), part(() => [S.settings.theme], () => THEMES.map(([id, name, c]) => h("button", { class: "theme" + (S.settings.theme === id ? " on" : ""), "aria-pressed": String(S.settings.theme === id), onclick: async () => { document.documentElement.dataset.theme = id; await set("theme", id); } },
       h("div", { class: "pic", style: `background:${c[0]}` }, h("div", { style: `background:${c[1]}` }), h("div", {}, h("span", { style: `background:${c[2]}` }), h("span", { style: `background:${c[3]};width:45%` }), h("span", { style: `background:${c[2]}` }))), name)), { class: "themes" }), flip("calm", "Less movement", "Turns the small animations off.")),
     h("section", { class: "card" }, h("h2", {}, "Updates and help"), h("div", {}, flip("auto_update", "Update by itself", "Only when no task is open."),
       row("Version " + S.version, "", part(() => [S.update.state, S.update.version], () => btn(S.update.state === "newest" ? "You have the newest" : "Look for an update", async () => { await ask("check_update"); await refresh(); if (S.update.state === "available") toast(`Version ${S.update.version} is ready on the Desk page.`); }, { ic: "refresh-cw", small: true }))),
-      row("When something went wrong", "The log has technical details only, never your texts or keys.", btn("Open log", () => ask("open_folder", "log"), { small: true })), row("Your tasks and answers", "Kept on this laptop only.", btn("Open folder", () => ask("open_folder", "data"), { small: true }))))))];
+      row("When something went wrong", "The log has technical details only, never your texts or keys.", btn("Open log", () => ask("open_folder", "log"), { small: true })), row("Files I saved for you", "In Documents, Nyenz Automation Agent.", btn("Open folder", () => ask("open_folder", "files"), { small: true })), row("Your tasks and answers", "Kept on this laptop only.", btn("Open folder", () => ask("open_folder", "data"), { small: true }))))))];
 }
 
 // ------------------------------------------------------------------ keeping up to date

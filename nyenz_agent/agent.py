@@ -381,7 +381,7 @@ def _same_words(a: str, b: str) -> bool:
 
 def enter(ctx, hands: Hands, win: Win) -> str:
     """Press Enter and make sure something happened. If not, press the Search or Go button instead. Says what came of it."""
-    before, words = screen_mark(ctx.desk.look(win.hwnd, picture=False)), ctx.desk.page_text(win.hwnd)
+    before = page_mark(ctx, win.hwnd)
     ctx.log("Pressed Enter")
     hands.keys("return")
     look = None
@@ -390,7 +390,7 @@ def enter(ctx, hands: Hands, win: Win) -> str:
         if ctx.desk.window(win.hwnd) is None:
             return "typed it and pressed Enter"
         look = ctx.desk.look(win.hwnd, picture=False)
-        if screen_mark(look) != before or ctx.desk.page_text(win.hwnd) != words:
+        if page_mark(ctx, win.hwnd) != before:
             return "typed it and pressed Enter; the page changed"
     button = next((e for e in look.table.elements.values() if e["role"] == "AXButton" and _GO.match(element_name(e)) and e.get("enabled") is not False), None)
     if button is None:
@@ -487,6 +487,13 @@ def run(ctx, task: str, note: str = "") -> str:
         return _loop(ctx, hands, f"{task}\n(If something unexpected happens: {note})" if note else task)
     finally:
         hands.let_go()
+
+
+def page_mark(ctx, hwnd: int) -> tuple:
+    """What the page itself shows. The browser's own buttons come and go by themselves, so they don't count."""
+    box, win = ctx.desk.page_box(hwnd), ctx.desk.window(hwnd)
+    inside = [c for c in ctx.desk.controls(hwnd) if not box or (c["y"] + c["h"] / 2 >= box[1] and box[0] <= c["x"] + c["w"] / 2 <= box[0] + box[2])]
+    return win.title if win else "", tuple((c["name"], c.get("value"), c["enabled"], c["x"], c["y"]) for c in inside), ctx.desk.page_text(hwnd)
 
 
 def screen_mark(look: Look | None) -> str:
