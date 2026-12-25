@@ -59,6 +59,26 @@ class FakeDesktop:
         self.front = page.win.hwnd
         return page.win
 
+    # the person showing a job
+    hit = None
+    box = None
+    mods: set = set()
+
+    def modifiers(self):
+        return set(self.mods)
+
+    def under_pointer(self):
+        return {"last": False, "type": 50000, "win": self.foreground(), **self.hit} if self.hit else None
+
+    def typing_box(self):
+        return {"key": (1,), "type": 50004, "password": False, "win": self.foreground(), "before": "", **self.box} if self.box else None
+
+    def box_value(self, _box):
+        return (self.box or {}).get("value", "")
+
+    def origin(self, win):
+        return {"name": self.pages[win.hwnd].target, "what": self.pages[win.hwnd].target}
+
     def browsers(self):
         return self.installed
 
@@ -116,8 +136,9 @@ class FakeDesktop:
 
     def controls(self, hwnd):
         page = self.pages[hwnd]
-        rows = [(page.popup, 500, 300, None)] * bool(page.popup) + page.extras + [(n, x, y, None) for _r, n, x, y in page.buttons]
-        return [{"name": n, "x": x, "y": y, "w": 100, "h": 40, "enabled": True, "type": 50000} for n, x, y, _f in rows]
+        rows = [(page.popup, 500, 300, None)] * bool(page.popup) + page.extras 
+        rows = [(*row, 50000) for row in rows] + [(n, x, y, None, 50004 if r == "AXTextField" else 50000) for r, n, x, y in page.buttons]
+        return [{"name": n, "x": x, "y": y, "w": 100, "h": 40, "enabled": True, "type": t} for n, x, y, _f, t in rows]
 
     def focused(self):
         return {"role": "AXTextField", "title": "Message", "password": self.password_focus}

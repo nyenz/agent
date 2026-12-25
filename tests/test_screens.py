@@ -320,3 +320,31 @@ def test_new_steps_are_built(app):
     first, second = api.tasks()["tasks"][0]["steps"]
     assert first == {"kind": "open", "what": "chatgpt.com", "slot": "auto", "browser": "brave", "profile": "Profile 1"}
     assert second == {"kind": "button", "what": "Log out", "note": "If a pop-up asks to stay, press Leave.", "optional": True}
+
+
+def test_showing_a_job_and_keeping_it(app, monkeypatch):
+    page, api, desk = app
+    from nyenz_agent import learn
+
+    monkeypatch.setattr(learn.UserInputMonitor, "start", lambda self: self)
+    monkeypatch.setattr(learn.UserInputMonitor, "stop", lambda self: None)
+    desk.open("chatgpt.com")
+    nav(page, "Saved tasks")
+    page.locator(".rail").get_by_role("button", name="Show me once").click()
+    page.get_by_text("I am watching").wait_for()
+    waiting = api._runner.add("Later", [{"kind": "wait", "seconds": 1}])
+    desk.hit = {"name": "Log out"}
+    api._recorder._heard("mouse_down", None, 0)
+    page.locator(".watch li").nth(1).get_by_text("Press the button Log out").wait_for()
+    assert api._runner.items[waiting]["status"] == "queued", "nothing else moves the mouse while the person shows a job"
+    shot(page, "19-watching")
+    page.locator("#status").get_by_role("button", name="I am done").click()
+    page.get_by_placeholder("Example: Morning windows").fill("Leave ChatGPT")
+    page.get_by_label("Other words that start it").fill("log out of chatgpt")
+    shot(page, "20-learned")
+    page.get_by_role("button", name="Save", exact=True).click()
+    page.locator(".rail .item.on").get_by_text("Leave ChatGPT").wait_for()
+    wait_for(lambda: api._runner.items[waiting]["status"] == "done")
+    page.get_by_label("What should I do?").fill("Log out of ChatGPT")
+    page.get_by_label("What should I do?").press("Enter")
+    page.get_by_text("I know this one: Leave ChatGPT.").wait_for()

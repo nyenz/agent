@@ -30,6 +30,13 @@ The bar at the bottom of every page is where you say what to do. The line above 
 
 The task waits and asks you. **I did it**: you did the step by hand and it goes on. **Try again**. **Skip this step**. You can also press a coming step on the Desk and choose to do it yourself.
 
+## Teach it a job
+
+- **Show it once:** Saved tasks, **Show me once**. Do the job in your other windows, come back and press **I am done**. Look through the steps, give it a name, save.
+- **Keep what worked:** when the brain finished a job, press **Remember this way**.
+
+Then write its name in the bar at the bottom to do it again. Passwords are never read or kept.
+
 ## Browser profiles
 
 Write: `open all my Brave profiles`, `open Brave profile Claude at chatgpt`, or `how many Brave profiles do I have`.

@@ -7,7 +7,7 @@ import re
 import time
 from urllib.parse import quote_plus
 
-from . import browsers
+from . import browsers, learn
 from .brains import BrainError
 from .desktop.base import DesktopError, Look, Win
 from .freefall import instant
@@ -381,7 +381,7 @@ def _same_words(a: str, b: str) -> bool:
 
 def enter(ctx, hands: Hands, win: Win) -> str:
     """Press Enter and make sure something happened. If not, press the Search or Go button instead. Says what came of it."""
-    before = screen_mark(ctx.desk.look(win.hwnd, picture=False))
+    before, words = screen_mark(ctx.desk.look(win.hwnd, picture=False)), ctx.desk.page_text(win.hwnd)
     ctx.log("Pressed Enter")
     hands.keys("return")
     look = None
@@ -390,7 +390,7 @@ def enter(ctx, hands: Hands, win: Win) -> str:
         if ctx.desk.window(win.hwnd) is None:
             return "typed it and pressed Enter"
         look = ctx.desk.look(win.hwnd, picture=False)
-        if screen_mark(look) != before:
+        if screen_mark(look) != before or ctx.desk.page_text(win.hwnd) != words:
             return "typed it and pressed Enter; the page changed"
     button = next((e for e in look.table.elements.values() if e["role"] == "AXButton" and _GO.match(element_name(e)) and e.get("enabled") is not False), None)
     if button is None:
@@ -498,6 +498,8 @@ def _loop(ctx, hands: Hands, task: str) -> str:
     history: list[str] = ctx.run.setdefault("ai_history", [])
     repeats: dict[tuple[str, str], int] = {}  # (step, what the screen looked like): pressing Next on a new page is no repeat
     empty, before = 0, ""
+    way: list[dict] | None = []  # what worked, so the person can keep it and it needs no thinking next time
+    ctx.run["way"] = []
     for _turn in range(ctx.settings["ai_max_turns"]):
         ctx.check()
         front = front_window(ctx)
@@ -540,11 +542,13 @@ def _loop(ctx, hands: Hands, task: str) -> str:
                 history.append(f"- {cmd.raw[:80]} -> not possible here")
                 continue
             if cmd.verb == "done":
+                ctx.run["way"] = way or []
                 return cmd.args["text"] or "Finished"
             if cmd.verb == "say":
                 answer = ctx.need_person("question", cmd.args["text"][:400] or "I need your help to go on.", wants_text=True)
                 history.append(f'- asked the user: "{cmd.args["text"][:100]}" -> {answer or "the user did it and said continue"}')
                 done += 1
+                way = None  # it needed an answer that may be another one next time
                 break
             if look is None and cmd.verb != "open":
                 history.append(f"- {cmd.raw[:80]} -> no window is in front")
@@ -566,6 +570,12 @@ def _loop(ctx, hands: Hands, task: str) -> str:
             ctx.log(plain(cmd))
             result = act(ctx, hands, cmd, blank)
             before = looks.get("mark") or ""
+            if way is not None and result.startswith(("ok", "typed it", '"')):
+                if not way and cmd.verb != "open" and look:
+                    way.append({"kind": "open", "slot": "as_is", **{k: v for k, v in ctx.desk.origin(look.win).items() if k != "name"}})
+                el = cmd.args.get("element") or {}
+                step = learn.step_from(cmd, element_name(el) if el else "", el.get("role", ""), verdict.action == "confirm")
+                way = [*way, step | ({"enter": True} if "pressed" in result else {})] if step and len(way) < 60 else None
             history.append(f"- {cmd.raw[:100]} -> {result}")
             done += 1
             time.sleep(0.35)
