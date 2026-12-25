@@ -1,28 +1,50 @@
 name: Release
 
-# Runs when a version tag such as v1.0.0 appears (pushed, or made with "Draft a new release" on GitHub).
-# Builds the installer, tests it on a real Windows machine, and only then puts it on the Releases page.
+# Runs by itself when a new version reaches main (its number is in nyenz_agent/__init__.py), so nobody has to press Publish.
+# It also still runs for a version tag made by hand. Builds the installer, tests it on a real Windows machine, and only
+# then puts it on the Releases page, where installed apps find it. A failed test publishes nothing.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
 
 permissions:
   contents: write
 
+concurrency: release # one at a time
+
 jobs:
+  look:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      new: ${{ steps.v.outputs.new }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Is this version published already?
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          tag="v$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' nyenz_agent/__init__.py)"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "No version number found"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then echo "The tag is $GITHUB_REF_NAME but the app says $tag"; exit 1; fi
+          new=true
+          if gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null | grep -q '^FanOut-Setup-.*\.exe\.sha256$'; then new=false; fi
+          echo "$tag, to publish: $new"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"; echo "new=$new" >> "$GITHUB_OUTPUT"
+
   release:
+    needs: look
+    if: needs.look.outputs.new == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      TAG: ${{ needs.look.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: python -m pip install -r requirements.txt pytest "pyinstaller==6.22.3"
-      - name: The tag and the app's version must be the same
-        shell: pwsh
-        run: |
-          $v = (Select-String -Path nyenz_agent\__init__.py -Pattern '__version__ = "([^"]+)"').Matches[0].Groups[1].Value
-          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "The tag is $env:GITHUB_REF_NAME but the app says $v" }
       - run: python -m pytest tests/test_parts.py tests/test_tasks.py
       - shell: pwsh
         run: ./packaging/build_windows.ps1
@@ -32,10 +54,10 @@ jobs:
         shell: bash
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          python packaging/release_notes.py "$GITHUB_REF_NAME" > notes.md
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/*-Setup-* --clobber
-            gh release edit "$GITHUB_REF_NAME" --title "Nyenz Automation Agent $GITHUB_REF_NAME" --notes-file notes.md --latest
+          python packaging/release_notes.py "$TAG" > notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*-Setup-* --clobber
+            gh release edit "$TAG" --title "Nyenz Automation Agent $TAG" --notes-file notes.md --latest
           else
-            gh release create "$GITHUB_REF_NAME" dist/*-Setup-* --title "Nyenz Automation Agent $GITHUB_REF_NAME" --notes-file notes.md --latest
+            gh release create "$TAG" --target "$GITHUB_SHA" dist/*-Setup-* --title "Nyenz Automation Agent $TAG" --notes-file notes.md --latest
           fi

@@ -58,7 +58,7 @@ Done in 1.4: Show me once, Remember this way, tasks started by their words.
 
 1. Change, then raise `__version__` and add a section to `CHANGELOG.md`.
 2. Pull request. CI tests on Linux and on a real Windows desktop, installs the setup file, updates it, breaks an update and checks it goes back.
-3. Merge, then make the tag `vX.Y.Z` (or GitHub, Releases, Draft a new release). `release.yml` builds, tests and publishes.
+3. Merge. `release.yml` sees the new number on main, builds, tests and publishes it by itself (he agreed to this on 25 December 2026). A merged version goes straight to his laptop, so merge a raised version only when all checks are green. Without a new number nothing is published.
 
 ## Not proven yet
 

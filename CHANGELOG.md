@@ -2,6 +2,14 @@
 
 All notable changes. Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.4.1] - 2026-12-25
+
+### Fixed
+- An update can no longer wait for ever: a new version that gets stuck in its own test is taken back, just like one that fails.
+
+### Changed
+- New versions are published by themselves once all tests on GitHub have passed.
+
 ## [1.4.0] - 2026-12-25
 
 ### Added
