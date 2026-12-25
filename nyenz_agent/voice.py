@@ -42,7 +42,7 @@ class Ears:
     def feed(self, loud: float) -> str:
         """One block of sound (0 to 1). Returns '' to go on, 'done' or 'nothing'."""
         self.time = round(self.time + BLOCK, 2)
-        self.floor = loud if self.time <= BLOCK * 1.5 else min(loud, self.floor * 1.01 + 0.00002)  # follows a noisier room only slowly
+        self.floor = min(loud, 0.03) if self.time <= BLOCK * 1.5 else min(loud, self.floor * 1.01 + 0.00002)  # follows a noisier room only slowly
         if loud > max(0.006, self.floor * 2.5):
             self.heard, self.quiet = round(self.heard + BLOCK, 2), 0.0
         else:
