@@ -343,8 +343,23 @@ class WindowsDesktop:
             return None
 
     def controls(self, hwnd: int) -> list[dict]:
-        out = [self._info(e) for e in self._find(hwnd, tuple(ROLES))]
-        return [i for i in out if i and i["w"] > 2 and i["h"] > 2]
+        out = [(self._info(e), e) for e in self._find(hwnd, tuple(ROLES))]
+        return [i | {"el": e} for i, e in out if i and i["w"] > 2 and i["h"] > 2]
+
+    @staticmethod
+    def press_quietly(control: dict) -> bool:
+        """Press through Windows, without the mouse and without bringing the window forward. False: this control can't."""
+        _, mod = _uia()
+        for pattern, kind, act in ((10000, "IUIAutomationInvokePattern", "Invoke"), (10015, "IUIAutomationTogglePattern", "Toggle"),
+                                   (10010, "IUIAutomationSelectionItemPattern", "Select"), (10005, "IUIAutomationExpandCollapsePattern", "Expand")):
+            try:
+                found = control["el"].GetCurrentPattern(pattern)
+                if found:
+                    getattr(found.QueryInterface(getattr(mod, kind)), act)()
+                    return True
+            except Exception:
+                continue
+        return False
 
     def look(self, hwnd: int, picture: bool, longest: int = 1280) -> Look:
         """The window's controls in the picture's own coordinates, and the picture itself when wanted."""
@@ -586,6 +601,22 @@ class WindowsDesktop:
             kernel32.GlobalUnlock(handle)
             if not user32.SetClipboardData(CF_UNICODETEXT, handle):
                 raise DesktopError("I couldn't copy the text.")
+        finally:
+            user32.CloseClipboard()
+
+    def set_clipboard_files(self, paths: list[str]) -> None:
+        """Files, the way Explorer copies them. Pasted into a chat they are attached."""
+        head = (20).to_bytes(4, "little") + bytes(12) + (1).to_bytes(4, "little")  # where the names start, no point, wide letters
+        data = head + ("\0".join(paths) + "\0\0").encode("utf-16-le")
+        self._clipboard()
+        try:
+            user32.EmptyClipboard()
+            handle = kernel32.GlobalAlloc(0x0042, len(data))
+            pointer = kernel32.GlobalLock(handle)
+            ctypes.memmove(pointer, data, len(data))
+            kernel32.GlobalUnlock(handle)
+            if not user32.SetClipboardData(15, handle):
+                raise DesktopError("I couldn't copy the file.")
         finally:
             user32.CloseClipboard()
 

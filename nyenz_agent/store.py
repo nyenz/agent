@@ -34,6 +34,8 @@ DEFAULTS: dict[str, Any] = {
     "park_minutes": 10,
     "ai_max_turns": 20,
     "browser": "",
+    "side_by_side": True,  # another task may use the screen while one waits for an answer
+    "quiet": True,  # while the person uses the mouse, press buttons through Windows instead, where that works
     "close_popups": True,  # harmless ones only: "Not now", "No thanks", "Reject all"
     "welcome_done": False,
     "calm": False,

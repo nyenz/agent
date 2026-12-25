@@ -59,6 +59,15 @@ class FakeDesktop:
         self.front = page.win.hwnd
         return page.win
 
+    def press_quietly(self, control):
+        page = next(p for p in self.pages.values() if any(x[0] == control["name"] for x in p.extras))
+        self.quiet_presses = [*getattr(self, "quiet_presses", []), control["name"]]
+        next(x[3] for x in page.extras if x[0] == control["name"])()
+        return True
+
+    def set_clipboard_files(self, paths):
+        self.clip = "\n".join("FILE " + p.replace("\\", "/").split("/")[-1] for p in paths)
+
     # the person showing a job
     hit = None
     box = None
