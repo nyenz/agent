@@ -65,6 +65,12 @@ Remove-Item Env:NYENZ_AGENT_FAIL_SELF_TEST
 Check (Test-Path "$dir\update-went-back.txt") "a new version that fails its test is taken back"
 Check ((Run $app "--self-test" 120) -eq 0) "the old version works again"
 Check ((Get-Content "$env:NYENZ_AGENT_HOME\marker.txt") -eq "keep me") "data kept through the failed update"
+Remove-Item "$dir\update-went-back.txt"
+$env:NYENZ_AGENT_FAIL_SELF_TEST = "hang"
+Setup $setup | Out-Null
+Remove-Item Env:NYENZ_AGENT_FAIL_SELF_TEST
+Check (Test-Path "$dir\update-went-back.txt") "a new version that gets stuck is taken back too"
+Check ((Run $app "--self-test" 120) -eq 0) "and the old version works"
 
 Run "$dir\unins000.exe" @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") | Out-Null
 for ($i = 0; $i -lt 60 -and (Test-Path $app); $i++) { Start-Sleep 1 }

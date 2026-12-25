@@ -142,7 +142,7 @@ begin
     if not WizardSilent then
       MsgBox('The new version did not pass its test on this computer, so your old version was put back. Nothing was lost.', mbInformation, MB_OK);
   end
-  else if not Works then
+  else if not Works and not WizardSilent then
     MsgBox('Nyenz Automation Agent was installed but could not pass its own test. Run Windows Update, then install it again.', mbError, MB_OK);
   OpenAgain;
 end;

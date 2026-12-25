@@ -13,6 +13,7 @@ import os
 import socket
 import sys
 import threading
+import traceback
 
 from nyenz_agent import APP_NAME, __version__, logs, paths
 
@@ -21,8 +22,21 @@ PORT_FILE = "open.port"
 
 
 def self_test() -> int:
-    """Run by the installer after an update. Anything missing here brings the old version back."""
-    if os.environ.get("NYENZ_AGENT_FAIL_SELF_TEST"):
+    """Run by the installer after an update. Anything missing here brings the old version back. So does getting stuck."""
+    pretend = os.environ.get("NYENZ_AGENT_FAIL_SELF_TEST", "")
+
+    def stuck() -> None:
+        frames = sys._current_frames().get(threading.main_thread().ident)
+        log.error("Self-test got stuck at:\n%s", "".join(traceback.format_stack(frames)) if frames else "?")
+        logging.shutdown()
+        os._exit(4)
+
+    limit = threading.Timer(8 if pretend == "hang" else 100, stuck)
+    limit.daemon = True
+    limit.start()
+    if pretend == "hang":
+        threading.Event().wait()
+    if pretend:
         return 3
     try:
         for name in ("index.html", "app.css", "app.js"):
