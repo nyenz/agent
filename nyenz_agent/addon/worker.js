@@ -3,6 +3,8 @@
 "use strict";
 let busy = false;
 const wait = (ms) => new Promise((k) => setTimeout(k, ms));
+/** Chrome sometimes never answers about a page that is just changing. Then the answer is not waited for. */
+const soon = (p, ms) => Promise.race([p, wait(ms).then(() => { throw new Error("no answer in time"); })]);
 const where = async () => (await fetch(chrome.runtime.getURL("config.json") + "?" + Date.now())).json();
 async function me() {
   const known = (await chrome.storage.local.get("me")).me;
@@ -29,12 +31,12 @@ async function ready(tab, ms) {
 const here = (tab, func, args = [], world = "ISOLATED") => chrome.scripting.executeScript({ target: { tabId: tab }, func, args, world, injectImmediately: true }).then((r) => r[0]?.result);
 async function page(tab, name, ...args) {
   const call = () => here(tab, (n, a) => (globalThis.nyenzPage ? { v: globalThis.nyenzPage[n](...a) } : null), [name, args]);
-  let r = await call();
-  if (!r) { await chrome.scripting.executeScript({ target: { tabId: tab }, files: ["page.js"], injectImmediately: true }); r = await call(); }
+  let r = await soon(call(), 12000);
+  if (!r) { await soon(chrome.scripting.executeScript({ target: { tabId: tab }, files: ["page.js"], injectImmediately: true }), 8000); r = await soon(call(), 12000); }
   return r?.v;
 }
 /** The page goes on working while nobody looks at it, and its Copy buttons give their words to the app instead of the person's clipboard. */
-const early = (tab) => chrome.scripting.executeScript({ target: { tabId: tab }, files: ["early.js"], world: "MAIN", injectImmediately: true }).catch(() => {});
+const early = (tab) => soon(chrome.scripting.executeScript({ target: { tabId: tab }, files: ["early.js"], world: "MAIN", injectImmediately: true }), 1500).catch(() => {});
 chrome.tabs.onUpdated.addListener(async (tab, info, t) => {
   if (info.status === "loading" && (await isMine(tab))) early(tab);
   if (info.status === "complete") greet(t);
@@ -51,22 +53,24 @@ async function greet(t) {
 }
 chrome.tabs.onRemoved.addListener(async (tab) => { const m = await mine(); if (m.tabs.includes(tab)) { m.tabs = m.tabs.filter((x) => x !== tab); await keep(m); } });
 
+async function openPage({ url }) {
+  if (!/^https?:\/\//.test(url)) throw new Error("only web pages");
+  const m = await mine();
+  let t = null;
+  if (m.window) t = await soon(chrome.tabs.create({ windowId: m.window, url, active: true }), 6000).catch(() => null);
+  if (!t) {
+    const w = await soon(chrome.windows.create({ url, focused: false, state: "minimized" }), 8000);
+    m.window = w.id; t = w.tabs[0];
+  }
+  m.tabs = [...m.tabs, t.id];
+  await keep(m);
+  await early(t.id);
+  await ready(t.id, 20000);
+  return { tab: t.id };
+}
+let line = Promise.resolve(); // one page is opened at a time, so two tasks never lose each other's tabs
 const DO = {
-  async open({ url }) {
-    if (!/^https?:\/\//.test(url)) throw new Error("only web pages");
-    const m = await mine();
-    let t = null;
-    if (m.window) t = await chrome.tabs.create({ windowId: m.window, url, active: true }).catch(() => null);
-    if (!t) {
-      const w = await chrome.windows.create({ url, focused: false, state: "minimized" });
-      m.window = w.id; t = w.tabs[0];
-    }
-    m.tabs = [...m.tabs, t.id];
-    await keep(m);
-    await early(t.id);
-    await ready(t.id, 25000);
-    return { tab: t.id };
-  },
+  open: (what) => (line = line.catch(() => {}).then(() => openPage(what))),
   async info({ tab }) { const t = await chrome.tabs.get(tab).catch(() => null); return t && (await isMine(tab)) ? { title: t.title || "", url: t.url || "", loading: t.status !== "complete" } : null; },
   async page({ tab, name, args }) { if (!(await isMine(tab))) throw new Error("not mine"); if (!["look", "press", "write", "key", "copied", "files"].includes(name)) throw new Error("unknown"); return page(tab, name, ...args); },
   async back({ tab }) { await chrome.tabs.goBack(tab); },
@@ -80,14 +84,15 @@ const DO = {
 async function one(job) {
   let out;
   try { out = { id: job.id, ok: true, value: (await DO[job.do](job.with || {})) ?? null }; } catch (e) { out = { id: job.id, ok: false, error: String(e?.message || e).slice(0, 200) }; }
-  await tell("done", out).catch(() => {});
+  for (let n = 0; n < 4; n++) { try { await tell("done", out); return; } catch { await wait(250 * (n + 1)); } }
 }
+const took = new Set(); // work that arrived. The app sends again what it doesn't find here, and nothing is ever done twice
 /** Runs while the app has something to do. When the app rests or is closed, the clock below looks again now and then. */
 async function work() {
   if (busy) return;
   busy = true;
   const awake = setInterval(() => chrome.runtime.getPlatformInfo(), 20000); // Chrome puts an add-on to sleep after 30 quiet seconds
-  try { for (;;) { const r = await tell("next", {}); for (const job of r.jobs) one(job); if (r.rest) break; } } catch { /* the app is closed */ }
+  try { for (;;) { const r = await tell("next", { got: [...took].slice(-60) }); for (const job of r.jobs) if (!took.has(job.id)) { took.add(job.id); one(job); } if (r.rest) break; } } catch { /* the app is closed */ }
   clearInterval(awake); busy = false;
 }
 chrome.alarms.create("look", { periodInMinutes: 0.5 });

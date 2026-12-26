@@ -77,7 +77,7 @@ class Bridge:
         self.secret = kept.get("secret") or secrets.token_urlsafe(32)
         self.pairs: dict[str, str] = kept.get("pairs", {})  # 'brave/Profile 1' -> add-on
         self.version = ""
-        self._ready = threading.Lock()
+        self._ready, self._reaching = threading.Lock(), threading.Lock()
 
     @staticmethod
     def _file() -> Path:
@@ -176,11 +176,18 @@ class Bridge:
             if c["version"] != self.version and not c.get("renewed"):
                 c["renewed"] = True  # the app was updated: the add-on loads its new files, once
                 return {"jobs": [{"id": "renew", "do": "renew"}], "rest": True}
+            got = set(said.get("got") or [])
+            c["jobs"] = [j for j in c.get("sent", []) if j["id"] not in got and j["id"] not in self.answers and j["until"] > time.monotonic()] + c["jobs"]
+            c["turn"] = turn = c.get("turn", 0) + 1  # only the newest call gets work: an older one may belong to a browser that is gone
+            self.lock.notify_all()
             end = time.monotonic() + 24
-            while not c["jobs"] and time.monotonic() < end and self.server and not self._resting():
+            while c["turn"] == turn and not c["jobs"] and time.monotonic() < end and self.server and not self._resting():
                 self.lock.wait(2)
+            if c["turn"] != turn:
+                return {"jobs": [], "rest": True}
             c["seen"] = time.time()
             jobs, c["jobs"] = c["jobs"], []
+            c["sent"] = jobs  # sent again when the browser never got them
             return {"jobs": jobs, "rest": not jobs and self._resting()}
 
     def _resting(self) -> bool:
@@ -206,7 +213,7 @@ class Bridge:
 
     def ask(self, client: str, do: str, timeout: float = 40, **more):
         """Let the add-on do one thing and wait for its answer."""
-        job = {"id": uuid.uuid4().hex, "do": do, "with": more}
+        job = {"id": uuid.uuid4().hex, "do": do, "with": more, "until": time.monotonic() + timeout}
         with self.lock:
             self.used = time.monotonic()
             self.clients.setdefault(client, {"jobs": [], "seen": 0.0, "version": ""})["jobs"].append(job)
@@ -215,15 +222,23 @@ class Bridge:
             while job["id"] not in self.answers:
                 left = end - time.monotonic()
                 if left <= 0:
+                    log.warning("No answer to %s %s", do, more.get("name", ""))
                     raise DesktopError("The browser does not answer. Is it still open?")
                 self.lock.wait(min(left, 1))
             said = self.answers.pop(job["id"])
+        took = time.monotonic() - (end - timeout)
+        if took > 3:
+            log.warning("%s %s took %.1f s", do, more.get("name", ""), took)
         if not said.get("ok"):
             raise DesktopError(f"The browser could not do that: {said.get('error', '')}")
         return said.get("value")
 
     def reach(self, browser: str, profile: str, patience: float = 35) -> str:
         """The add-on in this browser profile. Opens the browser when it is closed."""
+        with self._reaching:  # two tasks at once: the second finds it there
+            return self._reach(browser, profile, patience)
+
+    def _reach(self, browser: str, profile: str, patience: float) -> str:
         self.start()
         installed = self.desk.browsers()
         b = next((b for b in installed if b["id"] == browser), None) or (installed[0] if installed else None)

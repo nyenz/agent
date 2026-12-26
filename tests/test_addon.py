@@ -50,6 +50,7 @@ def back(make, tmp_path, screen):
     """A runner whose browser is a real Chrome with the add-on in it, and the pretend desktop for everything else."""
     desk = FakeDesktop()
     r = make(desk)
+    r.speed = 0.3  # a real browser needs real time
     r.bridge.start()
     chrome = tmp_path / "chrome.sh"
     chrome.write_text(f'#!/bin/sh\nDISPLAY={screen} exec "{CHROME}" --no-sandbox --no-first-run --user-data-dir="{tmp_path}/profile" '
@@ -64,9 +65,13 @@ def back(make, tmp_path, screen):
     main.wait(10)
 
 
-def finish(r, run_id, status="done", seconds=60):
-    wait_for(lambda: r.items[run_id]["status"] in {"done", "failed", "stopped", "needs_you"}, seconds)
+def finish(r, run_id, status="done", seconds=120):
     run = r.items[run_id]
+    try:
+        wait_for(lambda: run["status"] in {"done", "failed", "stopped", "needs_you"}, seconds)
+    except AssertionError:
+        began = run["log"][0]["t"]
+        raise AssertionError([(round(x["t"] - began, 1), x["text"]) for x in run["log"]], run["now"]) from None
     assert run["status"] == status, ([x["text"] for x in run["log"]], run["ask"], run["error"])
     return run
 
