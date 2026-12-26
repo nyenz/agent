@@ -151,7 +151,7 @@ def run(background: bool, listen) -> int:
         if os.environ.get("NYENZ_AGENT_CI"):
             from .ci_probe import probe
 
-            probe(window, quit_all)
+            probe(window, quit_all, api)
 
     webview.start(after_start, gui="edgechromium" if sys.platform == "win32" else None, private_mode=True, debug=False)
     return 0
