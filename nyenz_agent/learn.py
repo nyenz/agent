@@ -290,8 +290,8 @@ class Recorder:
             return True
         if hit is None:
             return False  # a part that was selected by hand
-        if squash(got) and squash(got) in squash(answer):
-            self._take(win, chat, got, "code")
+        if squash(got) and squash(got) in squash(answer):  # a Copy button above the answer's own one belongs to a piece of code in it
+            self._take(win, chat, got, "code" if hit.get("nth") and not hit.get("last") else "")
             return True
         if hit.get("x", 0) > win.x + win.w * 0.5 and answer:
             self._take(win, chat, got, "panel")
@@ -357,7 +357,7 @@ class Recorder:
                          "page": self.desk.page_text(win.hwnd) if chat else ""}
             self._read_box()
             if chat and self._box["value"].strip():  # what is being typed stands on the page too, below the last answer
-                self._box["page"] = "".join(self._box["page"].rsplit(self._box["value"], 1))
+                self._box["page"] = without(self._box["page"], self._box["value"])
             return
         self._read_box()
 
@@ -390,7 +390,7 @@ class Recorder:
             self._note_model(win)
             self._add({"kind": "send", "text": words}, win)
             n = self._chats.get(win.hwnd, {}).get("n", 0) + 1
-            self._chats[win.hwnd] = {"question": text, "before": "".join(box["page"].rsplit(text, 1)), "taken": {}, "n": n}
+            self._chats[win.hwnd] = {"question": text, "before": without(box["page"], text), "taken": {}, "n": n}
             return
         if re.search(r"address|url", name, re.I) and enter:
             self._add({"kind": "press", "keys": "ctrl+l"}, win)
@@ -439,6 +439,15 @@ class Recorder:
         label = self._labels[win.hwnd]
         self.steps.append(step | ({"window": label} if label else {}))
         self.changed()
+
+
+def without(page: str, draft: str) -> str:
+    """The page's text without the words that stand in the message box. Only whole lines count: a single typed letter is everywhere."""
+    lines, own = page.split("\n"), [w for w in draft.strip().split("\n") if w.strip()]
+    for at in range(len(lines) - len(own), -1, -1):
+        if own and [x.strip() for x in lines[at : at + len(own)]] == [w.strip() for w in own]:
+            return "\n".join(lines[:at] + lines[at + len(own):])
+    return "".join(page.rsplit(draft, 1)) if len(draft.strip()) > 12 else page
 
 
 def _button(name: str, hit: dict) -> dict:

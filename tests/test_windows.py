@@ -74,7 +74,9 @@ def finish(r, run_id, status="done", seconds=240):
     finally:
         picture(f"{r.items[run_id]['name']}-end")
     run = r.items[run_id]
-    assert run["status"] == status, [x["text"] for x in run["log"]]
+    if run["status"] != status:
+        print("\n".join(x["text"] for x in run["log"]), run.get("ask"), run.get("error"))
+    assert run["status"] == status
     return run
 
 
@@ -259,6 +261,8 @@ def test_hi_wait_copy_paste_in_one_chat_is_understood(runner, desk, site):
     assert (got[1]["model"], got[1]["effort"]) == ("Opus 5.6", "High")
     assert next(s for s in got if s["kind"] == "button")["spot"]["pic"]
     me.u.SetCursorPos(5, 5)
+    spot = next(s for s in got if s["kind"] == "button")["spot"]
+    print({k: v for k, v in spot.items() if k != "pic"}, desk.window(me.win.hwnd), desk.find_picture(me.win.hwnd, spot), spot["pic"])
     run = finish(runner, runner.add("hi-again", got))
     log = [x["text"] for x in run["log"]]
     assert run["saved"][first] == "Hi bb! What are you working on today?", log
