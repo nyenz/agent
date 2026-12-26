@@ -252,14 +252,22 @@ class Bridge:
         word = secrets.token_hex(8)
         front = self.desk.foreground()
         subprocess.Popen([w for w in browsers.command(b, f"http://127.0.0.1:{self.port}/hello?n={word}", profile) if w != "--new-window"], close_fds=True)
-        end, given_back = time.monotonic() + patience, False
-        with self.lock:
-            while word not in self.greeted and time.monotonic() < end:
-                self.lock.wait(0.5)
-                if not given_back and front and time.monotonic() > end - patience + 1.5:
-                    given_back = True
-                    self.desk.focus(front.hwnd)  # opening the browser took the person's window away
-            found = self.greeted.pop(word, "")
+        end, left, quiet_from = time.monotonic() + patience, 4, 0.0
+        found = ""
+        while time.monotonic() < end:
+            with self.lock:
+                if not found:
+                    self.lock.wait(0.3)
+                    found = self.greeted.pop(word, "")
+                    quiet_from = time.monotonic()
+            now = self.desk.foreground()
+            if left and front and now and now.hwnd != front.hwnd and now.exe in browsers.EXES:
+                left -= 1
+                self.desk.focus(front.hwnd)  # opening the browser took the person's window away
+            if found:
+                if time.monotonic() - quiet_from > (2.5 if front else 0):
+                    break
+                time.sleep(0.2)
         if not found:
             name = next((p["name"] for p in b["profiles"] if p["folder"] == profile), profile or "used last")
             raise DesktopError(f'The add-on is not in the {b["name"]} profile "{name}" yet. Settings, Work in the background, shows how to add it.')
