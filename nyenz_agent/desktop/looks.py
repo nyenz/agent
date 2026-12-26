@@ -46,3 +46,16 @@ def find(have: np.ndarray, want: np.ndarray, near: tuple[int, int] | None = None
         return None
     s[max(0, y - 6) : y + 7, max(0, x - 6) : x + 7] = 0
     return None if s.max() > 0.97 else (int(x), int(y))  # two places look the same: better ask than press the wrong one
+
+
+def find_spot(have: np.ndarray, want: np.ndarray, point: tuple[int, int], near: tuple[int, int] | None = None) -> tuple[int, int] | None:
+    """Where the point of a remembered picture is now. The middle, around the point, counts first: what lies beside a button changes more easily."""
+    x0, y0 = max(0, point[0] - 24), max(0, point[1] - 19)
+    middle = want[y0 : point[1] + 19, x0 : point[0] + 24]
+    places = [near, None] if near else [None]
+    for place in places:
+        for part, dx, dy in ((middle, x0, y0), (want, 0, 0)):
+            at = find(have, part, (place[0] + dx, place[1] + dy) if place else None)
+            if at:
+                return at[0] - dx + point[0], at[1] - dy + point[1]
+    return None

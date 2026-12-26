@@ -614,7 +614,7 @@ class WindowsDesktop:
         import numpy as np
         from PIL import Image
 
-        from .looks import find
+        from .looks import find_spot
 
         win = self._win(hwnd)
         if win is None or win.minimized:
@@ -622,8 +622,8 @@ class WindowsDesktop:
         self.move_away(win)
         want = np.asarray(Image.open(io.BytesIO(base64.b64decode(spot["pic"]))).convert("L"), np.float32)
         have = np.asarray(self._shot(win.x, win.y, win.w, win.h).convert("L"), np.float32)
-        at = find(have, want, (spot["x"], spot["y"]) if abs(win.w - spot["w"]) < 30 and abs(win.h - spot["h"]) < 30 else None)
-        return (win.x + at[0] + spot["px"], win.y + at[1] + spot["py"]) if at else None
+        at = find_spot(have, want, (spot["px"], spot["py"]), (spot["x"], spot["y"]) if abs(win.w - spot["w"]) < 30 and abs(win.h - spot["h"]) < 30 else None)
+        return (win.x + at[0], win.y + at[1]) if at else None
 
     def move_away(self, win: Win) -> None:
         """The mouse itself can change how a button looks. It waits at the window's edge while the button is searched."""

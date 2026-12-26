@@ -433,6 +433,11 @@ def test_a_small_picture_is_found_again():
     assert find(np.roll(screen, 40, 0) * 0.9 + 12, want, (390, 225)) == (390, 265), "it moved down and got a little lighter"
     assert find(np.roll(screen, 300, 1), want) == (690, 225)
     assert find(np.full((700, 1300), 30.0, np.float32), want) is None and find(screen, np.full((52, 84), 30.0, np.float32)) is None
+    from nyenz_agent.desktop.looks import find_spot
+
+    beside = screen.copy()
+    beside[:, 455:] = 255  # the window's edge beside the button looks different now
+    assert find_spot(beside, want, (30, 26), (390, 225)) == (420, 251)
     twice = screen.copy()
     twice[600:652, 1000:1084] = want
     assert find(twice, want) is None, "two look the same: ask"

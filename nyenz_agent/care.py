@@ -132,6 +132,8 @@ def get_past(ctx, step: dict, job: str, problem: str) -> bool:
         agent.look_for_person(ctx, win)
         if clear_popups(ctx, win, step.get("note", "")):
             return True
+        if step.get("spot"):
+            return False  # nobody knows its name, so the AI could only guess another button
         return step["kind"] != "do" and think(ctx, job, problem, win, step.get("note", ""))
     except DesktopError as exc:
         log.info("Getting past a problem failed: %s", exc)
