@@ -416,3 +416,51 @@ def test_listening_from_start_to_words(home, monkeypatch):
     monkeypatch.setattr(v, "words", lambda *_a: "")
     talk([tone] * 15 + [bytes(3200)] * 30)
     assert "no words" in v.error and v.count == 1
+
+
+def test_a_small_picture_is_found_again():
+    import numpy as np
+
+    from nyenz_agent.desktop.looks import find
+
+    rng = np.random.default_rng(3)
+    screen = np.full((700, 1300), 30.0, np.float32)
+    for n in range(60):  # a page of different little shapes
+        y, x = 10 + (n // 10) * 110, 10 + (n % 10) * 128
+        screen[y : y + 40, x : x + 60] += np.kron(rng.integers(0, 2, (10, 15)) * 120.0, np.ones((4, 4)))
+    want = screen[225:277, 390:474].copy()
+    assert find(screen, want, (390, 225)) == (390, 225)
+    assert find(np.roll(screen, 40, 0) * 0.9 + 12, want, (390, 225)) == (390, 265), "it moved down and got a little lighter"
+    assert find(np.roll(screen, 300, 1), want) == (690, 225)
+    assert find(np.full((700, 1300), 30.0, np.float32), want) is None and find(screen, np.full((52, 84), 30.0, np.float32)) is None
+    from nyenz_agent.desktop.looks import find_spot
+
+    beside = screen.copy()
+    beside[:, 455:] = 255  # the window's edge beside the button looks different now
+    assert find_spot(beside, want, (30, 26), (390, 225)) == (420, 251)
+    twice = screen.copy()
+    twice[600:652, 1000:1084] = want
+    assert find(twice, want) is None, "two look the same: ask"
+
+
+def test_model_names_are_read_from_the_page():
+    from nyenz_agent.desktop.base import Box, Win
+    from nyenz_agent.models import fits, model_button, split
+
+    win, box = Win(1, "Claude", "brave.exe", 0, 0, 1366, 720), Box(443, 636, 768, 44, "Write your prompt to Claude", "")
+    c = lambda name, x, y, kind=50000: {"name": name, "x": x, "y": y, "w": 100, "h": 24, "enabled": True, "type": kind}  # noqa: E731
+    page = [c("Gemini or Claude for the farm", 10, 640, 50005), c("Upgrade to Pro", 700, 95), c("Send message", 1180, 650), c("Sonnet 5.6 High", 1090, 690)]
+    assert model_button(page, win, box)["name"] == "Sonnet 5.6 High"
+    assert model_button(page[:3], win, box) is None
+    assert model_button([c("Model selector, current model is 5.2 Thinking", 300, 90)], win, box)
+    assert split("Sonnet 5.6 High") == ("Sonnet 5.6", "High") and split("Model selector, current model is GPT-5") == ("GPT-5", "")
+    assert fits("Sonnet 5.6 Most efficient for simpler tasks", "Sonnet 5.6") and not fits("Sonnet 5", "Sonnet 5.6") and not fits("Fable is included in Max", "Max")
+
+
+def test_a_short_answer_is_told_from_the_question():
+    from nyenz_agent.reading import extract_answer, same_answer
+
+    page = "New chat\nhi\nHi bb! What are you working on today?\n2 / 2\njust now\nClaude is AI and can make mistakes."
+    answer = extract_answer("New chat\nClaude is AI and can make mistakes.", page, "hi")
+    assert answer == "Hi bb! What are you working on today?"
+    assert same_answer("Hi bb! What are you working on today?", answer + " Regenerate it now") and not same_answer("hi", answer)

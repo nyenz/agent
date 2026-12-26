@@ -46,12 +46,17 @@ if (Test-Path $speech) {
 # the real window, every page
 $env:NYENZ_AGENT_CI = "$env:RUNNER_TEMP\probe.json"; $env:NYENZ_AGENT_CI_SHOTS = "$PWD\shots"
 $p = Start-Process $app -PassThru
-Check ($p.WaitForExit(150000)) "the window opens, shows its pages and closes fully"
+Check ($p.WaitForExit(240000)) "the window opens, shows its pages and closes fully"
 $seen = Get-Content $env:NYENZ_AGENT_CI -Raw; Write-Host $seen
 $seen = $seen | ConvertFrom-Json
 Check ($seen.ready -and $seen.pages.Count -eq 8 -and -not $seen.error) "all eight pages drew in the real window"
 Check $seen.inside "the whole window is on the screen, nothing under the taskbar"
 Check ($seen.sleeps -and $seen.wakes) "it rests while minimised and is up to date again at once"
+Check ($seen.bar.box -and $seen.bar.minimised -and $seen.bar.state -eq "ready") "Show me once: the app steps aside and the small bar shows"
+Check ($seen.bar.started -eq "on" -and $seen.bar.kept_front) "its Start works and the other window keeps the keyboard"
+Check ($seen.bar.dragged -and $seen.bar.dragged[0] -lt -150 -and $seen.bar.dragged[1] -lt -100) "it can be dragged"
+Check ($seen.bar.gone -and $seen.bar.back) "after Stop the bar is gone and the app is back"
+Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process
 Remove-Item Env:NYENZ_AGENT_CI, Env:NYENZ_AGENT_CI_SHOTS
 Check (-not (Get-Process llama-server -ErrorAction SilentlyContinue)) "no engine is left running"
 

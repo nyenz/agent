@@ -47,6 +47,10 @@ Done in 1.6 (1.5 was never published by itself): tasks side by side (`Runner.tak
 
 Done in 1.7: talking to it (`voice.py`, whisper.cpp through `pywhispercpp`, run as `NyenzAgent.exe --write-down` so its memory is free again at once). No test machine has a microphone, so the microphone itself is only tested by him.
 
+Done in 1.8: the recorder keeps the meaning, not the clicks (`learn.py`: `_from_chat`, `_take`, `_answered`), model and effort (`models.py`), buttons by their look (`desktop/looks.py`), the small bar over everything (`floating.py`, `ui/bar.*`).
+
+**Next, 1.9:** the same steps in the background through a small add-on in his browser, with a switch on each task. The add-on works inside the page, so it needs no mouse, keyboard or clipboard. Human checks, passwords and codes stay his. Chrome's own remote-control switch is no way: since version 136 it is refused for the normal profiles.
+
 **Now**
 - His own test of everything on his laptop. Never tested here: Brave, the real ChatGPT / Claude / Gemini pages (their menus and sign-out pages), his microphone.
 

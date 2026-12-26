@@ -15,7 +15,7 @@ import time
 import webbrowser
 from pathlib import Path
 
-from . import APP_NAME, __version__, accounts, keys, laptop, learn, speedtest, updater, voice
+from . import APP_NAME, __version__, accounts, keys, laptop, learn, models, speedtest, updater, voice
 from . import steps as steps_mod
 from .brains import ONLINE, BrainError, Brains
 from .desktop import autostart
@@ -55,6 +55,9 @@ class Api:
         self._tasks = Folder("tasks")
         self._tasks.empty_old()
         self._recorder: learn.Recorder | None = None
+        self._armed = False  # Show me once was pressed; the watching itself begins with Start
+        self._learned: dict | None = None  # what was just shown, until the window has taken it
+        self._put_away = ""  # the question whose small bar was closed with the X
         self._laptop = laptop.Laptop()
         self._voice = voice.Voice(self._runner.bump)
         self._news: list[dict] = []  # accounts that became ready, for the window
@@ -69,6 +72,11 @@ class Api:
         self._quit = lambda: None
         self._hidden = lambda: False  # closed to the icon beside the clock
         self._unseen = lambda: False  # closed or minimised
+        self._in_front = lambda: True  # the app's own window is the one the person looks at
+        self._step_aside = lambda: None  # minimise the app's window
+        self._come_back = lambda: None  # bring it to the front
+        self._drag_bar = lambda: None
+        self._size_bar = lambda _w, _h: None
         self._runner.start()
 
     # ------------------------------------------------------------ what the screens show
@@ -110,8 +118,8 @@ class Api:
                 "online": [{"id": k, "name": v["name"], "company": v["company"], "has_key": bool(keys.load(k)),
                             "resting": max(0, round(self._brains.online[k].resting_until - time.time()))} for k, v in ONLINE.items()],
                 "brain": self._brain_line(), "warning": r.input_warning, "went_back": self._went_back, "desk": self._desk() if with_desk else r._desk_seen[1],
-                "voice": self._voice.status(), "accounts": r.accounts.all(), "news": self._news[-5:], "full": self._full_note(),
-                "recording": {"steps": [steps_mod.describe(s) for s in self._recorder.steps]} if self._recorder else None,
+                "voice": self._voice.status(), "accounts": r.accounts.all(), "news": self._news[-5:], "heavy": self._full_note(),
+                "recording": self._recording(), "learned": self._learned,
                 "old_results": bool(old_results_dir())}
 
     def _desk(self) -> dict:
@@ -289,37 +297,125 @@ class Api:
             raise ValueError("That can't be cleaned from here.")
 
     # ------------------------------------------------------------ learning a job
+    def _recording(self) -> dict | None:
+        if not (self._armed or self._recorder):
+            return None
+        r = self._recorder
+        return {"state": "ready" if r is None else "paused" if r.paused else "on", "steps": [steps_mod.describe(s) for s in list(r.steps)] if r else []}
+
     @call
     def record(self):
-        """Watch the person do a job once."""
-        if self._recorder:
-            raise ValueError("I am watching already.")
+        """Get ready to watch. The app steps aside and a small bar with Start stays on top; nothing is watched before Start."""
+        if self._recorder or self._armed:
+            raise ValueError("I am ready to watch already. Press Start on the small bar.")
         if self._runner.busy():
             raise ValueError("Wait until the tasks are finished, so I only see what you do.")
-        self._runner.recording = True
-        try:
-            self._recorder = learn.Recorder(self._runner.desk, self._runner.bump).start()
-        except Exception:
-            self._runner.recording = False
-            raise
-        if self._recorder.error:
-            log.error("Recording failed: %s", self._recorder.error)
-            self._recorder.stop()
-            self._recorder, self._runner.recording = None, False
+        self._armed = self._runner.recording = True
+        self._runner.bump()
+        self._step_aside()
+
+    @call
+    def record_start(self):
+        if self._recorder:
+            self._recorder.paused = False
+            self._runner.bump()
+            return
+        if not self._armed:
+            raise ValueError("Press Show me once first.")
+        recorder = learn.Recorder(self._runner.desk, self._runner.bump).start()
+        if recorder.error:
+            log.error("Recording failed: %s", recorder.error)
+            recorder.stop()
+            self._end_recording()
+            self._come_back()
             raise ValueError("Windows did not let me watch the mouse and keyboard. Close the app fully, open it again and try once more.")
+        self._recorder, self._armed = recorder, False
+        self._runner.bump()
+
+    @call
+    def record_pause(self):
+        if self._recorder:
+            self._recorder.paused = True
+            self._runner.bump()
+
+    @call
+    def record_undo(self):
+        if self._recorder:
+            self._recorder.undo()
+
+    @call
+    def record_cancel(self):
+        """Nothing is kept."""
+        recorder = self._recorder
+        self._end_recording()
+        if recorder:
+            recorder.stop()
+        self._come_back()
+
+    def _end_recording(self) -> None:
+        self._recorder, self._armed, self._runner.recording = None, False, False
+        self._runner.wake.set()
+        self._runner.bump()
 
     @call
     def stop_record(self):
-        recorder, self._recorder = self._recorder, None
+        """The job was shown. The window opens the steps, wherever Stop was pressed."""
+        recorder = self._recorder
         if recorder is None:
-            raise ValueError("I was not watching.")
+            self._end_recording()
+            self._come_back()
+            return
         try:
             steps = recorder.stop()
+            self._learned = {"id": f"{time.time():.3f}", "steps": steps_mod.clean(steps) if steps else []}
         finally:
-            self._runner.recording = False
-            self._runner.wake.set()
-            self._runner.bump()
-        return {"steps": steps_mod.clean(steps) if steps else []}
+            self._end_recording()
+        self._come_back()
+
+    @call
+    def took_learned(self):
+        self._learned = None
+
+    # ------------------------------------------------------------ the small bar over everything
+    def _bar(self) -> dict | None:
+        """What the small bar shows now: the recording, or a question while the app itself is not in front. None: no bar."""
+        rec = self._recording()
+        if rec:
+            return {"mode": "record", "state": rec["state"], "count": len(rec["steps"]), "last": rec["steps"][-1] if rec["steps"] else ""}
+        if not self._settings["ask_on_top"] or self._in_front():
+            return None
+        with self._runner.lock:
+            waiting = [r for r in self._runner.items.values() if r.get("ask")]
+            run = next((r for r in waiting if r["id"] == self._runner.current), waiting[0] if waiting else None)
+            if run is None or f"{run['id']}{run['ask']['since']}" == self._put_away:
+                return None
+            ask = run["ask"]
+            return {"mode": "ask", "id": run["id"], "name": run["name"], "parked": run["status"] == "parked", "more": len(waiting) - 1,
+                    **{k: ask.get(k) for k in ("kind", "message", "window", "copy", "wants_text", "since")}}
+
+    @call
+    def bar(self):
+        return {"bar": self._bar(), "theme": self._settings["theme"], "calm": self._settings["calm"]}
+
+    @call
+    def bar_size(self, width, height):
+        self._size_bar(int(width), int(height))
+
+    @call
+    def bar_drag(self):
+        self._drag_bar()
+
+    @call
+    def bar_close(self):
+        now = self._bar()
+        if now and now["mode"] == "ask":
+            self._put_away = f"{now['id']}{now['since']}"
+        elif now:
+            return self.record_cancel()
+
+    @call
+    def open_app(self):
+        self._come_back()
 
     @call
     def remember(self, run_id):
@@ -392,6 +488,11 @@ class Api:
         self._tasks.restore(task_id)
 
     # ------------------------------------------------------------ answers
+    @call
+    def models(self):
+        """Model names to choose from, by website."""
+        return {"models": models.known(), "efforts": list(models.EFFORTS)}
+
     @call
     def copy_text(self, text):
         self._runner.desk.set_clipboard(str(text))
@@ -584,6 +685,7 @@ class Api:
     def _close(self) -> None:
         if self._recorder:
             self._recorder.stop()
+        self._armed, self._recorder = False, None
         self._runner.close()
         self._voice.cancel()
         self._engine.stop_download()

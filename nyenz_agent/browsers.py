@@ -15,6 +15,8 @@ KNOWN = {
     "firefox": ("Firefox", "firefox.exe", ""),
 }
 
+EXES = {"brave.exe", "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "vivaldi.exe"}
+
 
 def _app_path(exe: str) -> Path | None:
     if sys.platform != "win32":

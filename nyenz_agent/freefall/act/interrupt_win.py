@@ -37,7 +37,7 @@ ULONG_PTR = ctypes.c_size_t
 MOUSE_KINDS = {
     WM_MOUSEMOVE: "mouse_move",
     WM_LBUTTONDOWN: "mouse_down",
-    WM_RBUTTONDOWN: "mouse_down",
+    WM_RBUTTONDOWN: "right_down",
     WM_MBUTTONDOWN: "mouse_down",
     WM_XBUTTONDOWN: "mouse_down",
     WM_MOUSEWHEEL: "scroll",

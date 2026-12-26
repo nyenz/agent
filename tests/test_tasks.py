@@ -508,11 +508,14 @@ def shown(desk, *actions):
 def test_a_shown_job_becomes_steps_and_runs_again(make):
     desk = FakeDesktop()
     desk.open("shop")
-    got = shown(desk, ("click", "Search", {"type": 50004}), ("type", "Search", "azolla", "enter"), ("click", "Cart"), ("click", ""), ("key", 34))
+    got = shown(desk, ("click", "Search", {"type": 50004}), ("type", "Search", "azolla", "enter"), ("click", "Cart"),
+                ("click", "", {"press": True}), ("click", ""), ("key", 34))
     assert got == [
-        {"kind": "open", "what": "shop", "window": "shop", "slot": "as_is"}, {"kind": "type", "what": "Search", "text": "azolla", "window": "shop", "enter": True},
+        {"kind": "open", "what": "shop", "window": "shop", "slot": "as_is"},
+        {"kind": "type", "what": "Search", "text": "azolla", "window": "shop", "enter": True},
         {"kind": "button", "what": "Cart", "window": "shop"},
-        {"kind": "me", "message": "Click the button without a name, as you did when you showed me, then press Continue.", "window": "shop"},
+        {"kind": "me", "window": "shop",
+         "message": "Click the button without a name, as you did when you showed me, then press Continue."},
         {"kind": "press", "keys": "pagedown", "window": "shop"}]
     desk.on_open = lambda p: p.buttons.extend([("AXTextField", "Search", 40, 100), ("AXButton", "Cart", 300, 100)])
     r = make(desk)
@@ -547,7 +550,7 @@ def test_copy_and_paste_between_windows_is_learned():
     desk.box = {"name": "Paste it here", "value": "The answer"}
     rec.handle("key_down", 86, {"ctrl"})
     rec.finish_typing()
-    assert [s["kind"] for s in steps.clean(rec.steps)] == ["open", "button", "copy", "type"], "the window opened by the last click needs no Open step"
+    assert [s["kind"] for s in steps.clean(rec.steps)] == ["open", "button", "copy", "open", "type"]
     assert rec.steps[1]["pick"] == "last" and rec.steps[2]["what"] == "clipboard" and rec.steps[-1]["text"] == "{{Copied}}"
 
 
@@ -862,3 +865,168 @@ def test_what_the_person_did_is_kept_for_next_time(home, monkeypatch):
     stuck(r, skipped)
     r.reply(skipped, "skip")
     assert "mine" not in finish(r, skipped)
+
+
+# ------------------------------------------------------------------ Show me once understands a chat
+def person(desk):
+    """Someone working in the pretend browser while the recorder looks on."""
+    from nyenz_agent.freefall.act.events import OSEvent
+    from nyenz_agent.learn import Recorder
+
+    rec = Recorder(desk)
+
+    class Person:
+        def write(self, text, paste=False, menu=False):
+            page = desk.pages[desk.front]
+            if paste:
+                desk.clip, page.draft = text, text
+            else:
+                page.draft = text
+            desk.box = {"name": "Message", "value": page.draft, "key": (desk.front,)}
+            if menu:
+                desk.hit = {"name": "Message", "type": 50004}
+                rec.handle("right_down")
+                desk.hit = {"name": "Paste Ctrl+V", "type": 50011}
+                rec.handle("mouse_down")
+            elif paste:
+                rec.handle("key_down", 86, {"ctrl"})
+            else:
+                rec.handle("key_down", ord(text[0].upper()))
+
+        def enter(self):
+            rec.handle("key_down", 13)
+            desk.post(OSEvent("key_down", key="return"))
+            desk.post(OSEvent("key_up", key="return"))
+            desk.box = {"name": "Message", "value": "", "key": (desk.front,)}
+
+        def wait(self):
+            page = desk.pages[desk.front]
+            wait_for(lambda: desk.page_text(desk.front) and not page.pending)
+            return "\n".join(page.lines[-2:])
+
+        def copy(self, text, **more):
+            desk.clip, desk.hit = text, {"name": "Copy", **more}
+            rec.handle("mouse_down")
+
+        def done(self):
+            rec.finish()
+            return steps.clean(rec.steps)
+
+    return Person(), rec
+
+
+def test_ask_wait_copy_and_paste_in_the_same_chat(make):
+    """The job that failed: write hi, wait, copy the answer (not my own hi), paste it in the same chat, wait."""
+    desk = FakeDesktop()
+    desk.open("https://claude.ai/new")
+    me, _rec = person(desk)
+    me.write("hi")
+    me.enter()
+    answer = me.wait()
+    me.copy(answer, nth=2)
+    me.write(answer, paste=True)
+    me.enter()
+    me.wait()
+    got = me.done()
+    first = "https://claude.ai/new answer"
+    assert [(s["kind"], s.get("text") or s.get("save")) for s in got] == [
+        ("open", None), ("send", "hi"), ("read", first), ("send", "{{" + first + "}}"), ("read", first + " 2")]
+    again = FakeDesktop()
+    r = make(again)
+    run = finish(r, r.add("again", got))
+    page = again.pages[1]
+    assert page.asked[0] == "hi" and page.asked[1] == run["saved"][first] and page.asked[1].startswith("Answer 1") and len(page.asked) == 2
+
+
+def test_my_own_message_and_a_right_click_paste_are_told_apart():
+    desk = FakeDesktop()
+    desk.open("https://claude.ai/new")
+    me, rec = person(desk)
+    me.write("hi there")
+    me.enter()
+    me.wait()
+    me.copy("hi there", nth=1)
+    me.write("hi there", paste=True, menu=True)
+    me.enter()
+    got = me.done()
+    assert [s["kind"] for s in got] == ["open", "send", "copy", "read", "send"], "it waits for the first answer before it sends again"
+    assert got[2]["what"] == "mine" and got[4]["text"] == "{{My message}}"
+    rec.undo()
+    assert [s["kind"] for s in rec.steps] == ["open", "send", "copy"]
+
+
+def with_models(page, now="Sonnet 5.6 High", offers=("Sonnet 5.6", "Opus 5.6"), deeper=("Haiku 5.5",)):
+    """A page with Claude's own kind of model menu."""
+    state = {"model": now.rsplit(" ", 1)[0], "effort": now.rsplit(" ", 1)[1]}
+
+    def closed():
+        page.extras = [(f"{state['model']} {state['effort']}", 850, 755, opened)]
+
+    def choose(key, value):
+        def run():
+            state[key] = value
+            closed()
+        return run
+
+    def opened():
+        page.extras = [*page.extras, *[(f"{m} Most efficient for simpler tasks", 500, 300 + 50 * n, choose("model", m))
+                                       for n, m in enumerate(offers)],
+                       ("Effort High", 500, 500, lambda: page.extras.extend(
+                           (e, 300, 300 + 50 * n, choose("effort", e)) for n, e in enumerate(("Low", "Medium", "High")))),
+                       ("More models", 500, 550, lambda: page.extras.extend((m, 300, 500 + 50 * n, choose("model", m)) for n, m in enumerate(deeper)))]
+    closed()
+    return state
+
+
+def test_the_model_is_learned_and_chosen_again(make):
+    desk = FakeDesktop()
+    desk.open("https://claude.ai/new")
+    state = with_models(desk.pages[1])
+    me, rec = person(desk)
+    desk.hit = {"name": "Sonnet 5.6 High", "x": 860, "y": 770}
+    rec.handle("mouse_down")
+    desk.hit = {"name": "Opus 5.6 Most efficient for simpler tasks", "type": 50011}
+    rec.handle("mouse_down")
+    state["model"] = "Opus 5.6"
+    desk.pages[1].extras = [("Opus 5.6 High", 850, 755, None)]
+    me.write("hi")
+    me.enter()
+    me.wait()
+    got = me.done()
+    assert [s["kind"] for s in got] == ["open", "model", "send", "read"] and got[1]["model"] == "Opus 5.6" and got[1]["effort"] == "High"
+    again = FakeDesktop()
+    states = []
+    again.on_open = lambda p: states.append(with_models(p, "Haiku 5.5 Low"))
+    r = make(again)
+    finish(r, r.add("again", got))
+    assert states == [{"model": "Opus 5.6", "effort": "High"}]
+
+
+def test_a_deeper_menu_and_a_model_that_is_not_there(make):
+    states = []
+    desk = FakeDesktop()
+    desk.on_open = lambda p: states.append(with_models(p))
+    r = make(desk)
+    page = {"kind": "open", "what": "https://claude.ai/new", "window": "C"}
+    finish(r, r.add("deep", [page, {"kind": "model", "window": "C", "model": "Haiku 5.5"}]))
+    assert states[0]["model"] == "Haiku 5.5"
+    from nyenz_agent import models
+
+    assert "Haiku 5.5" in models.known("claude.ai")["claude.ai"]
+    bad = r.add("none", [page, {"kind": "model", "window": "C", "model": "Fable 5.2"}])
+    assert "may not have it" in stuck(r, bad)
+    r.reply(bad, "skip")
+    finish(r, bad)
+
+
+def test_a_button_without_a_name_is_found_by_its_look(make):
+    desk = FakeDesktop()
+    desk.open("shop")
+    spot = {"x": 10, "y": 20, "w": 1000, "h": 800, "px": 5, "py": 6, "pic": "aGk="}
+    got = shown(desk, ("click", "", {"press": True, "spot": spot, "near": "Nyenz"}))
+    assert got[1] == {"kind": "button", "what": "Nyenz", "spot": spot, "window": "shop"}
+    desk.on_open = lambda p: setattr(p, "extras", [("Nyenz settings", 0, 0, None), ("the one", 300, 300, lambda: None)])
+    desk.find_picture = lambda hwnd, s: (320, 310) if s == spot else None
+    r = make(desk)
+    finish(r, r.add("again", got))
+    assert desk.pages[2].clicked == ["the one"]

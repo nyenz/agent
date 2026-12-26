@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import accounts, agent, care
+from . import accounts, agent, care, models
 from .desktop.base import DesktopError, StopRun, Win
 from .paths import user_folder
 from .reading import (
@@ -24,11 +24,14 @@ from .reading import (
     new_limit,
     same_answer,
     sign_in_page,
+    squash,
 )
 from .store import data_dir, read_json, write_json
 
-KINDS = {"open", "send", "read", "paste", "press", "copy", "wait", "me", "do", "button", "popups", "type", "signin", "signout", "attach", "tofile", "download"}
-LIMITS = {"text": 50_000, "what": 3000, "window": 60, "save": 60, "message": 500, "keys": 40, "browser": 20, "profile": 80, "slot": 14, "note": 400, "account": 80}
+KINDS = {"open", "send", "read", "paste", "press", "copy", "wait", "me", "do", "button", "popups", "type", "signin", "signout", "attach", "tofile",
+         "download", "model"}
+LIMITS = {"text": 50_000, "what": 3000, "window": 60, "save": 60, "message": 500, "keys": 40, "browser": 20, "profile": 80, "slot": 14, "note": 400,
+          "account": 80, "model": 60, "effort": 20}
 FLAGS = ("enter", "optional", "ask")  # press Enter after; go on when the button isn't there; ask before doing it
 WORDS = {"who": {"me", "skip"}, "take": {"code", "panel"}, "pick": {"last"}}
 MAX_STEPS = 200
@@ -62,15 +65,22 @@ def clean(steps: Any) -> list[dict]:
                 step[key] = raw[key].strip()[:limit]
         step.update({k: True for k in FLAGS if raw.get(k) is True})
         step.update({k: raw[k] for k, allowed in WORDS.items() if raw.get(k) in allowed})
+        if isinstance(raw.get("nth"), int) and 1 <= raw["nth"] <= 200:
+            step["nth"] = raw["nth"]
+        spot = clean_spot(raw.get("spot")) if raw["kind"] == "button" else None
+        if spot:
+            step["spot"] = spot
         if raw["kind"] == "wait":
             step["seconds"] = max(1, min(86_400, int(raw.get("seconds") or 5)))
         needed = {"open": "what", "send": "text", "paste": "text", "press": "keys", "do": "text", "me": "message", "button": "what", "type": "text", "signin": "account", "signout": "account", "attach": "what", "tofile": "text", "download": "what"}.get(step["kind"])  # noqa: E501
         if step["kind"] == "open" and not step.get("what") and step.get("browser"):
             step["what"] = "browser:"  # only the browser, with the chosen profile
-        if needed and not step.get(needed):
+        if needed and not step.get(needed) and not spot:
             raise ValueError(f"Step {n} is not filled in yet.")
-        if step["kind"] in {"send", "read"} and not step.get("window"):
+        if step["kind"] in {"send", "read", "model"} and not step.get("window"):
             raise ValueError(f"Step {n}: choose which window.")
+        if step["kind"] == "model" and not step.get("model") and not step.get("effort"):
+            raise ValueError(f"Step {n}: write the model or choose the effort.")
         if isinstance(raw.get("after"), (int, float)):
             step["after"] = raw["after"]  # not before this moment: a used-up account is ready again then
         if step["kind"] == "press":
@@ -80,6 +90,16 @@ def clean(steps: Any) -> list[dict]:
                 raise ValueError(f'Step {n}: I don\'t know the key "{step["keys"]}". Example: ctrl+t')
         out.append(step)
     return out
+
+
+def clean_spot(raw: Any) -> dict | None:
+    """Where a button without a name is and what it looks like."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("pic"), str) or not 0 < len(raw["pic"]) < 40_000:
+        return None
+    try:
+        return {k: int(raw[k]) for k in ("x", "y", "w", "h", "px", "py")} | {"pic": raw["pic"]}
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def fill(text: str, saved: dict[str, str]) -> str:
@@ -120,6 +140,10 @@ def chat_steps(plan: dict) -> list[dict]:
             raise ValueError(f"{name}: fill in its web address.")
         steps.append({"kind": "open", "what": url if "://" in url else "https://" + url, "window": name, "slot": f"grid:{n}/{len(chats)}",
                       "browser": str(chat.get("browser") or ""), "profile": str(chat.get("profile") or "")})
+    for name, chat in zip(names, chats, strict=True):
+        choice = {k: str(chat.get(k) or "").strip() for k in ("model", "effort")}
+        if any(choice.values()):
+            steps.append({"kind": "model", "window": name, **choice})
     if mode == "each":
         for name, chat in zip(names, chats, strict=True):
             own = str(chat.get("question") or "").strip()
@@ -156,7 +180,8 @@ def describe(step: dict) -> str:
         else f"Open {short(step.get('what', ''))}", "send": f"Ask {step.get('window')}: {short(step.get('text', ''))}",
         "read": f"Wait for {step.get('window')}'s answer", "paste": f"Paste: {short(step.get('text', ''))}", "press": f"Press {step.get('keys')}",
         "copy": f"Copy and save as {step.get('save', 'Copied')}", "wait": f"Wait {step.get('seconds')} seconds", "me": f"Wait for you: {short(step.get('message', ''))}",
-        "do": short(step.get("text", "")), "button": f"Press the button {short(step.get('what', ''))}", "popups": "Close pop-ups",
+        "do": short(step.get("text", "")), "button": f"Press the button {short(step.get('what') or 'I know by its look')}",
+        "model": f"Use {' '.join(filter(None, (step.get('model'), step.get('effort'))))} in {step.get('window')}", "popups": "Close pop-ups",
         "attach": f"Attach {short(step.get('what', ''))}", "tofile": f"Save as a file: {step.get('what') or 'Answer'}",
         "download": f"Download with {short(step.get('what', ''))}",
         "signin": f"Sign in: {step.get('window') or 'the account'}", "signout": f"Sign out: {step.get('window') or 'the account'}",
@@ -259,8 +284,7 @@ def chat_box_or_person(ctx, win: Win):
     return ctx.desk.chat_box(win.hwnd)
 
 
-def _squash(text: str) -> str:
-    return re.sub(r"\W+", "", text).lower()
+_squash = squash
 
 
 def do_send(ctx, step: dict) -> None:
@@ -356,7 +380,7 @@ def _press(ctx, win: Win, test) -> bool:
     return True
 
 
-def copy_answer(ctx, win: Win, answer: str) -> str:
+def copy_answer(ctx, win: Win, answer: str, question: str = "") -> str:
     """The answer as the site's own Copy button gives it, with tables and code intact. '' when no button gives this answer."""
     buttons = sorted((c for c in ctx.desk.controls(win.hwnd) if c["enabled"] and is_copy_button(c["name"])), key=lambda c: -c["y"])[:4]
     if not buttons:
@@ -372,7 +396,7 @@ def copy_answer(ctx, win: Win, answer: str) -> str:
                 got = (ctx.desk.get_clipboard() or "").replace("\r\n", "\n").strip()
                 if got:
                     break
-            if same_answer(got, answer):
+            if same_answer(got, answer) and squash(got) != squash(question):
                 ctx.log(f'Copied with the page\'s own "{b["name"].strip()}" button')
                 return got
         return ""
@@ -413,7 +437,7 @@ def take(ctx, step: dict, win: Win, answer: str) -> None:
             raise StepFailed("I see no side panel with a Copy button. Open the panel on the page, then press Try again.")
         ctx.save_text(step.get("save") or step["window"], text)
         return
-    text = copy_answer(ctx, win, answer) or answer
+    text = copy_answer(ctx, win, answer, ctx.run.get("sent", {}).get(step["window"], {}).get("question", "")) or answer
     if step.get("take") == "code":
         code = code_only(text)
         if code:
@@ -520,14 +544,18 @@ def pressable(controls: list[dict]) -> list[dict]:
     return [c for c in controls if c["enabled"] and c["name"].strip() and c.get("type", 50000) not in (50004, 50020, 50030)]
 
 
-def find_button(controls: list[dict], name: str, last: bool = False) -> dict | None:
+def find_button(controls: list[dict], name: str, last: bool = False, nth: int = 0) -> dict | None:
     """The control with this name: exactly, else one that starts with it, else one that holds it."""
     wanted = name.strip().lower()
     live = pressable(controls)
     for test in (lambda n: n == wanted, lambda n: n.startswith(wanted), lambda n: wanted in n):
         hits = [c for c in live if test(c["name"].strip().lower())]
         if hits:
-            return max(hits, key=lambda c: c["y"]) if last else min(hits, key=lambda c: len(c["name"]))
+            if last:
+                return max(hits, key=lambda c: c["y"])
+            if nth and len(hits) >= nth:  # several with this name: the same one as before, counted from the top
+                return sorted(hits, key=lambda c: (c["y"], c["x"]))[nth - 1]
+            return min(hits, key=lambda c: len(c["name"]))
     return None
 
 
@@ -675,25 +703,37 @@ def do_download(ctx, step: dict, win: Win) -> None:
 def do_button(ctx, step: dict, win: Win) -> None:
     end = time.monotonic() + ctx.patience(4 if step.get("optional") else 15)
     while True:
-        last = step.get("pick") == "last"
-        b = find_button(ctx.desk.controls(win.hwnd), step["what"], last)
+        last, name, nth = step.get("pick") == "last", step.get("what", ""), step.get("nth", 0)
+        b = None
+        if step.get("spot"):  # it had no name: its look says more than the words near it
+            win = bring(ctx, win)
+            at = ctx.desk.find_picture(win.hwnd, step["spot"])
+            if at:
+                agent.Hands(ctx).click_at(*at)
+                ctx.log("Found the button by its look")
+                ctx.sleep(0.8)
+                return
+        elif name:
+            b = find_button(ctx.desk.controls(win.hwnd), name, last, nth)
         if b:
             if ctx.settings["quiet"] and ctx.person_here() and _quietly(ctx, win, b):
                 return
             win = bring(ctx, win)
-            b = find_button(ctx.desk.controls(win.hwnd), step["what"], last) or b  # it can move when the window comes forward
+            b = find_button(ctx.desk.controls(win.hwnd), name, last, nth) or b  # it can move when the window comes forward
             agent.Hands(ctx).click_at(b["x"] + b["w"] // 2, b["y"] + b["h"] // 2)
             ctx.sleep(0.8)
             return
         if time.monotonic() > end:
             break
-        ctx.status(f"Looking for the button {step['what']}")
+        ctx.status(f"Looking for the button {name or 'by its look'}")
         care.clear_popups(ctx, win, step.get("note", ""))
         ctx.sleep(0.7)
     if step.get("optional"):
-        ctx.log(f"{step['what']} wasn't there. Going on")
+        ctx.log(f"{name or 'That button'} wasn't there. Going on")
         return
-    raise StepFailed(f'I can\'t find a button called "{step["what"]}" in "{win.title[:60]}".')
+    if step.get("spot") and not name:
+        raise StepFailed(f'I can\'t find the button that you showed me in "{win.title[:60]}". The page looks different now.')
+    raise StepFailed(f'I can\'t find a button called "{name}" in "{win.title[:60]}".')
 
 
 # -------------------------------------------------------------------- all steps
@@ -727,6 +767,18 @@ def do(ctx, step: dict) -> None:
             agent.look_for_person(ctx, win)
             care.clear_popups(ctx, win, step.get("note", ""))
             do_type(ctx, step, win)
+        elif kind == "model":
+            win = bring(ctx, need_window(ctx, step["window"]))
+            chat_box_or_person(ctx, win)
+            why = models.choose(ctx, win, _site(ctx, step["window"]), step.get("model", ""), step.get("effort", ""))
+            if why:
+                raise StepFailed(why + " Choose it yourself on the page and press I did it, or skip this step.")
+        elif kind == "copy" and step.get("what") == "mine":
+            sent = ctx.run.get("sent", {})
+            mine = sent.get(step.get("window", "")) or (list(sent.values())[-1] if sent else None)
+            if not mine:
+                raise StepFailed("Nothing was sent in this chat yet.")
+            ctx.save_text(step.get("save") or "My message", mine["question"])
         elif kind == "copy" and step.get("what") == "clipboard":
             got = (ctx.desk.get_clipboard() or "").replace("\r\n", "\n")
             if not got.strip():

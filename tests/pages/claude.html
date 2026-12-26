@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><title>Claude test</title>
+<style>body{font:15px sans-serif;margin:0;background:#222;color:#eee;height:100vh;display:flex}nav{width:220px;background:#1b1b1b;padding:12px;display:grid;align-content:start;gap:10px}nav a{color:#ccc;text-decoration:none}
+main{flex:1;display:flex;flex-direction:column;min-width:0}#log{flex:1;overflow:auto;padding:24px 80px}.me{text-align:right}.me button{visibility:hidden}.me:hover button{visibility:visible}#bar{margin:0 80px;background:#333;border-radius:14px;padding:12px}
+#box{min-height:24px;outline:0}button{background:none;border:0;color:#ccc;padding:5px 8px;font:inherit}button svg{width:16px;height:16px;fill:none;stroke:#ccc;stroke-width:2;vertical-align:middle}
+#under{margin:4px 80px 10px;display:flex;justify-content:space-between;font-size:13px}#menu,#deep{position:fixed;background:#444;border-radius:10px;padding:8px;display:grid;width:260px}#menu div,#deep div{padding:7px;cursor:pointer}#round{position:absolute;right:18px;top:18px;width:34px;height:34px;cursor:pointer}</style>
+<nav><b>Claude</b><a href="#g">Gemini or Claude for the farm</a><a href="#g1">Greeting</a><a href="#g2">Greeting</a></nav>
+<main><div id="round"><svg viewBox="0 0 24 24" width="34"><rect x="2" y="3" width="20" height="18" rx="3" fill="#a33"/><path d="M14 3v18M5 8h6M5 12h4" stroke="#fff" stroke-width="2"/></svg></div>
+<div id="log"></div><div id="bar"><div id="box" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Write your prompt to Claude"></div></div>
+<div id="under"><span>Claude is AI and can make mistakes.</span><button id="model" aria-haspopup="menu"></button></div></main>
+<script>
+const $ = (i) => document.getElementById(i), q = new URLSearchParams(location.search), COPY = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16V4h12"/></svg>';
+let model = q.get("model") || "Sonnet 5.6", effort = q.get("effort") || "High", n = 0, busy = false;
+const show = () => ($("model").textContent = model + " " + effort); show();
+function lines(id, list, x, y) {
+  $(id)?.remove(); const m = document.createElement("div"); m.id = id; m.setAttribute("role", "menu"); m.style.left = x + "px"; m.style.bottom = y + "px";
+  for (const [text, run] of list) { const d = document.createElement("div"); d.setAttribute("role", "menuitem"); d.tabIndex = -1; d.textContent = text; d.onclick = (e) => { e.stopPropagation(); run(); }; m.append(d); }
+  document.body.append(m);
+}
+const close = () => { $("menu")?.remove(); $("deep")?.remove(); };
+const use = (m) => () => { model = m; show(); close(); }, much = (e) => () => { effort = e; show(); close(); };
+$("model").onclick = (e) => { e.stopPropagation(); if ($("menu")) return close(); lines("menu", [["Sonnet 5.6 Most efficient for simpler tasks", use("Sonnet 5.6")], ["Effort " + effort, () => lines("deep", [["Low", much("Low")], ["Medium", much("Medium")], ["High", much("High")]], innerWidth - 560, 60)],
+  ["More models", () => lines("deep", [["Opus 5.6", use("Opus 5.6")], ["Haiku 5.5", use("Haiku 5.5")]], innerWidth - 560, 60)]], innerWidth - 290, 50); };
+document.onclick = close; document.addEventListener("keydown", (e) => e.key === "Escape" && close());
+$("round").onclick = () => { document.title = "Panel opened"; };
+function tools(text, kind) { const d = document.createElement("div"); d.className = kind; const b = document.createElement("button"); b.setAttribute("aria-label", "Copy"); b.innerHTML = COPY; b.onclick = () => navigator.clipboard.writeText(text); d.append(b, kind === "me" ? "1 minute ago" : "just now"); return d; }
+function send() {
+  const text = $("box").innerText.trim(); if (!text || busy) return; $("box").innerText = ""; n++; busy = true;
+  const me = document.createElement("div"); me.className = "me"; const p = document.createElement("p"); p.style.whiteSpace = "pre-wrap"; p.textContent = text; me.append(p, tools(text, "me").firstChild); $("log").append(me);
+  const a = document.createElement("p"), stop = document.createElement("button"); stop.setAttribute("aria-label", "Stop response"); stop.textContent = "\u25a0"; $("bar").append(stop); $("log").append(a);
+  const words = (n === 1 ? "Hi bb! What are you working on today?" : `Number ${n} with ${model}: you sent ${text.length} letters back to me.`).split(" ");
+  const t = setInterval(() => { if (words.length) { a.textContent += (a.textContent ? " " : "") + words.shift(); return; } clearInterval(t); stop.remove(); busy = false; $("log").append(tools(a.textContent, "it")); }, 200);
+}
+$("box").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
+$("box").onpaste = (e) => { e.preventDefault(); document.execCommand("insertText", false, e.clipboardData.getData("text/plain")); };
+</script>
