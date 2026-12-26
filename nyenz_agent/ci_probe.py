@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 
-def probe(window, quit_all) -> None:
+def probe(window, quit_all, api) -> None:
     seen: dict = {"pages": []}
     try:
         end = time.monotonic() + 60
@@ -32,7 +32,7 @@ def probe(window, quit_all) -> None:
         window.restore()
         time.sleep(1.5)
         seen["wakes"] = not window.evaluate_js(asleep)
-        seen["bar"] = _bar(window)
+        seen["bar"] = _bar(window, api)
         seen["ready"] = window.evaluate_js("!!window.nyenzReady")
     except Exception as exc:
         seen["error"] = repr(exc)
@@ -40,7 +40,7 @@ def probe(window, quit_all) -> None:
     quit_all()
 
 
-def _bar(window) -> dict:
+def _bar(window, api) -> dict:
     """The small bar: over everything, without taking the keyboard, and its buttons and dragging work with a real mouse."""
     import ctypes
     from ctypes import wintypes
@@ -77,7 +77,7 @@ def _bar(window) -> dict:
         user32.mouse_event(4, 0, 0, 0, 0)
         time.sleep(1.2)
 
-    state = lambda: window.evaluate_js("S.recording && S.recording.state")  # noqa: E731
+    state = lambda: (api._recording() or {}).get("state")  # noqa: E731
     end = time.monotonic() + 30
     while time.monotonic() < end and not find():
         time.sleep(0.3)
@@ -89,8 +89,6 @@ def _bar(window) -> dict:
         return out
     height = box[3] - box[1]
     press(box[2] - 95 * height // 58, (box[1] + box[3]) // 2)  # Start
-    window.evaluate_js("refresh()")
-    time.sleep(1)
     out |= {"started": state(), "kept_front": user32.GetForegroundWindow() == front}
     press(box[0] + 60, box[1] + 14, (box[0] - 240, box[1] - 186))
     moved = find()
