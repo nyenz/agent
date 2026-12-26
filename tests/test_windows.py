@@ -288,7 +288,8 @@ def test_my_own_message_and_right_click_paste(runner, desk, site):
     me.click("Copy")
     me.click(box, button="right")
     picture("right-click")
-    menu = next(((c["x"], c["y"], c["w"], c["h"]) for w in [*desk.windows(), desk.foreground()] if w for c in desk.controls(w.hwnd) if c["name"].startswith("Paste")), None)
+    menu = next(((c["x"], c["y"], c["w"], c["h"]) for w in [*desk.windows(), desk.foreground()] if w for c in desk.controls(w.hwnd)
+                 if c["name"].startswith("Paste")), None)
     if menu:
         me.at(menu[0] + menu[2] // 2, menu[1] + menu[3] // 2)
     else:  # this Edge draws its menu out of reach of a test: the keyboard does it
