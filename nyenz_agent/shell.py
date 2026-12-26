@@ -10,6 +10,7 @@ import threading
 from . import APP_NAME, paths
 from .api import Api
 from .desktop import autostart, real_desktop
+from .floating import FloatingBar
 from .store import Settings
 
 log = logging.getLogger(__name__)
@@ -55,6 +56,7 @@ def run(background: bool, listen) -> int:
     window = webview.create_window(APP_NAME, str(paths.ui_dir() / "index.html"), js_api=api, width=width, height=height, min_size=(420, 560), hidden=background,
                                    background_color=BACK[settings["theme"]], text_select=True)
     api._window = window
+    bar = FloatingBar(api, settings)
 
     def fit() -> None:
         if sys.platform != "win32":
@@ -100,9 +102,11 @@ def run(background: bool, listen) -> int:
 
     def quit_all(*_args) -> None:
         state["quitting"] = True
+        bar.closing = True
         api._close()
         if tray is not None:
             tray.stop()
+        bar.close()
         window.destroy()
 
     def closing() -> bool:
@@ -115,7 +119,19 @@ def run(background: bool, listen) -> int:
             notify("Still here", "Nyenz Automation Agent keeps working beside the clock. Right-click its icon to close it fully.")
         return False
 
+    def in_front() -> bool:
+        if sys.platform != "win32":
+            return True
+        from .desktop.win import user32
+
+        return not out_of_sight() and int(user32.GetForegroundWindow() or 0) == state["hwnd"]
+
+    def step_aside() -> None:
+        if not state["hidden"]:
+            window.minimize()
+
     window.events.closing += closing
+    api._in_front, api._step_aside, api._come_back, api._drag_bar, api._size_bar = in_front, step_aside, show, bar.drag, bar.resize
     window.events.shown += shown
     window.events.restored += lambda: threading.Thread(target=wake, daemon=True).start()
     api._quit, api._hidden, api._unseen = quit_all, lambda: state["hidden"], out_of_sight
@@ -130,6 +146,8 @@ def run(background: bool, listen) -> int:
     def after_start() -> None:
         threading.Thread(target=api._update_loop, name="updates", daemon=True).start()
         threading.Thread(target=api._engine.graphics, name="graphics", daemon=True).start()
+        if sys.platform == "win32":
+            threading.Thread(target=bar.run, name="small-bar", daemon=True).start()
         if os.environ.get("NYENZ_AGENT_CI"):
             from .ci_probe import probe
 

@@ -101,7 +101,7 @@ def extract_answer(before: str, after: str, question: str) -> str:
 
 _NOISE = re.compile(
     r"^(copy|copy code|edit|retry|share|like|dislike|good response|bad response|read aloud|regenerate|stop|stop generating|stop responding"
-    r"|thinking\.*|send|export|sources|\d+ ?/ ?\d+)$",
+    r"|thinking\.*|send|export|sources|\d+ ?/ ?\d+|just now|(?:\d+|a|an) (?:second|minute|hour|day)s? ago)$",
     re.I,
 )
 
@@ -165,8 +165,16 @@ def same_answer(copied: str, read: str) -> bool:
     a, b = (re.findall(r"\w+", re.sub(r"https?://\S+", " ", t).lower()) for t in (copied, read))
     if not a or not b:
         return False
-    have = set(a)
-    return sum(w in have for w in b) >= 0.8 * len(b) and len(a) >= 0.6 * len(b) and len(a) <= 1.6 * len(b) + 12
+    have, shown = set(a), set(b)
+    if sum(w in have for w in b) >= 0.8 * len(b) and 0.6 * len(b) <= len(a) <= 1.6 * len(b) + 12:
+        return True
+    # a short answer: what the page writes beside it ("just now", "Retry") is a big part of what was read
+    return len(b) < 40 and len(a) >= 0.5 * len(b) and sum(w in shown for w in a) >= 0.9 * len(a)
+
+
+def squash(text: str) -> str:
+    """Only letters and digits, to compare words that were copied, typed or read."""
+    return re.sub(r"\W+", "", text).lower()
 
 
 def code_only(answer: str) -> str:

@@ -22,8 +22,9 @@ def serve(port, api):
             super().__init__(*a, directory=str(ui_dir()))
 
         def do_GET(self):
-            if self.path == "/":
-                page = (ui_dir() / "index.html").read_bytes().replace(b"script-src 'self' 'unsafe-eval'", b"script-src 'self' 'unsafe-inline'")
+            if self.path in {"/", "/bar"}:
+                page = (ui_dir() / ("bar.html" if self.path == "/bar" else "index.html")).read_bytes()
+                page = page.replace(b"script-src 'self' 'unsafe-eval'", b"script-src 'self' 'unsafe-inline'")
                 body = page.replace(b'<script src="icons.js">', BRIDGE + b'<script src="icons.js">')
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")

@@ -82,7 +82,7 @@ class FakeDesktop:
     def modifiers(self):
         return set(self.mods)
 
-    def under_pointer(self):
+    def under_pointer(self, _at=None):
         return {"last": False, "type": 50000, "win": self.foreground(), **self.hit} if self.hit else None
 
     def typing_box(self):

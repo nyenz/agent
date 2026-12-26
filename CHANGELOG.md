@@ -2,6 +2,20 @@
 
 All notable changes. Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.8.0] - 2026-12-26
+
+### Added
+- **Show me once understands what you do**: asking a chat, waiting for its answer, copying that answer (or its code, its side panel, or your own message) and pasting it. A pasted answer stays "the answer", so next time the new one is used. It waits for each answer by itself.
+- **Small floating bar** while you show a job: Start, Pause, Undo and Stop. The app steps aside, nothing is watched before Start, and you can drag the bar.
+- **My questions over everything**: when I need you and the app is not in front, the small bar asks you there. A switch in Settings turns it off.
+- **Model and effort** for every chat and task, such as Sonnet 5.6, High. The app checks it on the page and changes it when needed. Showing a job learns the model too.
+- **Buttons without a name** are found again by their look.
+- Right-click and Paste or Copy are understood.
+
+### Fixed
+- Short answers were not recognised by the Copy button.
+- The line at the bottom showed "[object Object]" beside the time.
+
 ## [1.7.0] - 2026-12-25
 
 ### Added

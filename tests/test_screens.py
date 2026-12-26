@@ -331,14 +331,18 @@ def test_showing_a_job_and_keeping_it(app, monkeypatch):
     desk.open("chatgpt.com")
     nav(page, "Saved tasks")
     page.locator(".rail").get_by_role("button", name="Show me once").click()
-    page.get_by_text("I am watching").wait_for()
+    page.get_by_role("heading", name="Ready to watch").wait_for()
+    assert api._recorder is None, "nothing is watched before Start"
+    shot(page, "19-ready")
+    page.locator(".watch").get_by_role("button", name="Start").click()
+    page.get_by_role("heading", name="I am watching").wait_for()
     waiting = api._runner.add("Later", [{"kind": "wait", "seconds": 1}])
     desk.hit = {"name": "Log out"}
     api._recorder._heard("mouse_down", None, 0)
     page.locator(".watch li").nth(1).get_by_text("Press the button Log out").wait_for()
     assert api._runner.items[waiting]["status"] == "queued", "nothing else moves the mouse while the person shows a job"
     shot(page, "19-watching")
-    page.locator("#status").get_by_role("button", name="I am done").click()
+    page.locator("#status").get_by_role("button", name="Stop").click()
     page.get_by_placeholder("Example: Morning windows").fill("Leave ChatGPT")
     page.get_by_label("Other words that start it").fill("log out of chatgpt")
     shot(page, "20-learned")
@@ -429,3 +433,97 @@ def test_saying_it_instead_of_typing(app, monkeypatch):
     page.evaluate("go('brain')")
     page.get_by_text("Talking to it").scroll_into_view_if_needed()
     shot(page, "26-talking")
+
+
+def bar_page(page):
+    """The small bar in its own page, as wide as its real window."""
+    bar = page.context.browser.new_page(viewport={"width": 430, "height": 300})
+    bar.goto(page.url + "bar")
+    wait_for(lambda: bar.evaluate("!!window.nyenzReady"))
+    bar.evaluate("nyenzBar(true)")
+    return bar
+
+
+def bar_shot(bar, name):
+    bar.wait_for_timeout(300)
+    box = bar.locator("#bar > *").bounding_box()
+    assert box["width"] <= 421
+    fits = "[...document.querySelectorAll('#bar button')].every((b) => { const r = b.getBoundingClientRect(); return r.right <= 420 && r.width > 20; })"
+    assert bar.evaluate(fits), name
+    if SHOTS:
+        SHOTS.mkdir(parents=True, exist_ok=True)
+        bar.screenshot(path=str(SHOTS / f"{name}.png"), clip=box)
+
+
+def test_the_small_bar_controls_the_watching(app, monkeypatch):
+    page, api, desk = app
+    from nyenz_agent import learn
+
+    monkeypatch.setattr(learn.UserInputMonitor, "start", lambda self: self)
+    monkeypatch.setattr(learn.UserInputMonitor, "stop", lambda self: None)
+    aside, sizes = [], []
+    api._step_aside, api._size_bar = lambda: aside.append(1), lambda w, h: sizes.append((w, h))
+    desk.open("chatgpt.com")
+    nav(page, "Saved tasks")
+    page.locator(".rail").get_by_role("button", name="Show me once").click()
+    wait_for(lambda: aside)
+    bar = bar_page(page)
+    bar.get_by_text("Get ready, then press Start").wait_for()
+    bar_shot(bar, "bar-1-ready")
+    bar.get_by_role("button", name="Start").click()
+    bar.get_by_text("Watching").wait_for()
+    desk.hit = {"name": "Log out"}
+    api._recorder._heard("mouse_down", None, 0)
+    bar.get_by_text("2 steps").wait_for()
+    bar_shot(bar, "bar-2-watching")
+    bar.get_by_role("button", name="Pause").click()
+    bar.get_by_text("Paused").wait_for()
+    api._recorder._heard("mouse_down", None, 0)
+    bar.wait_for_timeout(500)
+    assert len(api._recorder.steps) == 2, "nothing is watched while it is paused"
+    bar.get_by_role("button", name="Undo the last step").click()
+    wait_for(lambda: api._recorder.steps == [])
+    bar.get_by_role("button", name="Go on").click()
+    bar.get_by_text("Watching").wait_for()
+    api._recorder._heard("mouse_down", None, 0)
+    bar.get_by_text("2 steps").wait_for()
+    bar.get_by_role("button", name="Stop").click()
+    page.get_by_text("I learned 2 steps").wait_for()
+    assert sizes and api.bar()["bar"] is None
+    bar.close()
+
+
+def test_a_question_is_answered_on_the_small_bar(app):
+    page, api, _desk = app
+    api._in_front = lambda: False
+    run_id = api._runner.add("Morning", [{"kind": "me", "message": "Check the text on the page, then press Continue."}, {"kind": "button", "what": "Nowhere"}])
+    bar = bar_page(page)
+    bar.get_by_text("Your turn").wait_for()
+    bar_shot(bar, "bar-3-your-turn")
+    bar.get_by_role("button", name="Continue").click()
+    bar.get_by_text("This step didn't work").wait_for()
+    bar_shot(bar, "bar-4-stuck")
+    bar.get_by_role("button", name="Hide this").click()
+    wait_for(lambda: api.bar()["bar"] is None)
+    assert api._runner.items[run_id]["status"] == "needs_you"
+    api._put_away = ""
+    bar.get_by_role("button", name="Skip").click()
+    wait_for(lambda: api._runner.items[run_id]["status"] == "done")
+    api._in_front = lambda: True
+    bar.close()
+
+
+def test_the_model_of_a_chat_is_chosen(app):
+    page, api, _desk = app
+    nav(page, "Chats")
+    seat = page.locator(".seat").nth(1)
+    seat.get_by_role("button", name="Models I know").click()
+    page.locator(".drop").get_by_role("option", name="Opus 5.6").click()
+    page.locator(".seat").nth(1).get_by_label("Effort", exact=True).click()
+    page.locator(".drop").get_by_role("option", name="High", exact=True).click()
+    page.get_by_label("Question", exact=True).fill("What is azolla?")
+    shot(page, "27-models")
+    page.get_by_role("button", name="Start chats").click()
+    wait_for(lambda: api._runner.items)
+    steps = next(iter(api._runner.items.values()))["steps"]
+    assert {"kind": "model", "window": "Claude", "model": "Opus 5.6", "effort": "High"} in steps

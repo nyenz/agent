@@ -29,8 +29,8 @@ const STATUS = {
   queued: ["In line", "wait"], running: ["Working", "good"], needs_you: ["Needs you", "wait"], parked: ["Waiting for you", "wait"], sleeping: ["Waits for a limit", "wait"],
   done: ["Finished", "good"], failed: ["Stopped by a problem", "bad"], stopped: ["Stopped", "quiet"],
 };
-const STEP_ICON = { open: "app-window", send: "send", read: "message-square-text", paste: "clipboard-paste", press: "keyboard", copy: "copy", wait: "clock", me: "hand", do: "sparkles", button: "mouse-pointer-2", popups: "x", type: "pencil", signin: "log-in", signout: "log-out", attach: "paperclip", tofile: "save", download: "download" };
-const STEP_WORD = { open: "Open", send: "Ask", read: "Wait for answer", paste: "Paste", press: "Press keys", copy: "Copy", wait: "Wait", me: "Your turn", do: "Do", button: "Press button", popups: "Close pop-ups", type: "Type", signin: "Sign in", signout: "Sign out", attach: "Attach", tofile: "Save file", download: "Download" };
+const STEP_ICON = { open: "app-window", send: "send", read: "message-square-text", paste: "clipboard-paste", press: "keyboard", copy: "copy", wait: "clock", me: "hand", do: "sparkles", button: "mouse-pointer-2", popups: "x", type: "pencil", signin: "log-in", signout: "log-out", attach: "paperclip", tofile: "save", download: "download", model: "gauge" };
+const STEP_WORD = { open: "Open", send: "Ask", read: "Wait for answer", paste: "Paste", press: "Press keys", copy: "Copy", wait: "Wait", me: "Your turn", do: "Do", button: "Press button", popups: "Close pop-ups", type: "Type", signin: "Sign in", signout: "Sign out", attach: "Attach", tofile: "Save file", download: "Download", model: "Model" };
 const OPEN = ["queued", "running", "needs_you", "parked", "sleeping"];
 const runs = () => S.runs;
 const waiting = () => runs().filter((r) => r.ask).length;
@@ -58,12 +58,13 @@ function nowLine() {
   const r = nowRun(), wait = asks()[0], line = runs().filter((x) => x.status === "queued").length, now = Date.now() / 1000;
   const side = runs().filter((x) => x.status === "running" && x.id !== S.current).length;
   const more = [side && `${side} more open`, line && `${line} in line`].filter(Boolean).join(", ");
-  if (S.recording) { const n = S.recording.steps.length; return { tone: "bad", ic: "circle-dot", head: "Watching you", what: n ? `${n} ${n === 1 ? "step" : "steps"} so far. Last: ${S.recording.steps.at(-1)}` : "Do the job once, the way you always do it", act: ["I am done", "watched"] }; }
+  if (S.recording) { const n = S.recording.steps.length, state = S.recording.state; return state === "ready" ? { tone: "wait", ic: "circle-dot", head: "Ready to watch", what: "Press Start on the small bar when you want to begin", act: ["Start", "begin"] }
+    : { tone: state === "on" ? "bad" : "wait", ic: state === "on" ? "circle-dot" : "pause", head: state === "on" ? "Watching you" : "Paused", what: n ? `${n} ${n === 1 ? "step" : "steps"} so far. Last: ${S.recording.steps.at(-1)}` : "Do the job once, the way you always do it", act: ["Stop", "watched"] }; }
   if (wait && (!r || r.id === wait.id)) return { tone: "wait", ic: "hand", head: "Waiting for you", what: `${wait.name}: ${wait.ask.message}`, time: span(now - wait.ask.since), act: page === "desk" ? null : ["Show", "desk"] };
   if (S.voice.state === "listening") return { tone: "good", ic: "mic", head: "Listening", what: "Say what I should do. I stop by myself when you are quiet", act: ["Cancel", "hush"] };
   if (S.voice.state === "writing") return { tone: "good", ic: "", head: "Writing", what: "Turning what you said into text" };
   if (S.paused) return { tone: "wait", ic: "pause", head: "Paused", what: r ? `${r.name}, at step ${Math.min(r.at + 1, r.total)} of ${r.total}` : line ? `${line} ${line === 1 ? "task waits" : "tasks wait"} until you press Go on` : "New tasks wait until you press Go on", act: ["Go on", "go"] };
-  if (r) { const held = /^(You are using|The laptop is locked)/.test(r.now); return { tone: held ? "wait" : "good", ic: held ? "hand" : "", head: held ? "Waiting" : "Working", what: `Step ${Math.min(r.at + 1, r.total)} of ${r.total}: ${r.now && r.now !== "Working" ? r.now : full?.labels?.[r.at] || r.name}`, time: span(now - (r.step_since || now)) + (S.full ? `, ${S.full}` : "") + (more ? ` \u00b7 ${more}` : ""), act: ["Stop", "stop"] }; }
+  if (r) { const held = /^(You are using|The laptop is locked)/.test(r.now); return { tone: held ? "wait" : "good", ic: held ? "hand" : "", head: held ? "Waiting" : "Working", what: `Step ${Math.min(r.at + 1, r.total)} of ${r.total}: ${r.now && r.now !== "Working" ? r.now : full?.labels?.[r.at] || r.name}`, time: span(now - (r.step_since || now)) + (S.heavy ? `, ${S.heavy}` : "") + (more ? ` \u00b7 ${more}` : ""), act: ["Stop", "stop"] }; }
   const last = runs().filter((x) => x.ended && now - x.ended < 900 && !OPEN.includes(x.status)).sort((a, b) => b.ended - a.ended)[0];
   const nap = runs().filter((x) => x.status === "sleeping").sort((a, b) => a.wake_at - b.wake_at)[0];
   if (nap) return { tone: "wait", ic: "clock", head: "Waiting for a limit", what: `${nap.name} goes on by itself at about ${when(nap.wake_at)}`, act: ["Try now", "nap", nap.id] };
@@ -78,7 +79,7 @@ function drawStatus() {
   if (same && old) { old.textContent = n.time || ""; return; } // only the clock moved: the buttons stay as they are
   box.dataset.key = JSON.stringify({ ...n, time: 0 });
   box.className = "status " + n.tone;
-  const run = { hush: async () => { await ask("voice", "cancel"); await refresh(); }, nap: async () => { await ask("wake_now", n.act[2]); await refresh(); }, watched: stopWatching, keep: () => keepWay(n.act[2]), mine: () => keepMine(n.act[2]), desk: () => go("desk"), answers: () => { openRun = n.act[2]; go("answers"); }, go: async () => { await ask("pause", false); await refresh(); }, stop: async () => { const r = nowRun(); if (r) await ask("stop", r.id); await refresh(); } };
+  const run = { hush: async () => { await ask("voice", "cancel"); await refresh(); }, nap: async () => { await ask("wake_now", n.act[2]); await refresh(); }, begin: beginWatching, watched: stopWatching, keep: () => keepWay(n.act[2]), mine: () => keepMine(n.act[2]), desk: () => go("desk"), answers: () => { openRun = n.act[2]; go("answers"); }, go: async () => { await ask("pause", false); await refresh(); }, stop: async () => { const r = nowRun(); if (r) await ask("stop", r.id); await refresh(); } };
   box.replaceChildren(...[n.ic ? icon(n.ic) : h("i", { class: "live" }), h("b", {}, n.head), h("span", { class: "what" }, n.what), h("span", { class: "mono" }, n.time || ""),
     n.act && btn(n.act[0], run[n.act[1]], { small: true, kind: n.tone === "wait" ? "main-b" : "", title: null })].filter(Boolean));
 }
@@ -87,12 +88,14 @@ function drawStatus() {
 async function keepWay(id) { const r = await ask("remember", id); if (!r.ok) return; await refresh(); toast("Remembered. The same words now do it without thinking.", "good", { name: "See the steps", run: () => { wantTask = r.task.id; go("tasks"); } }); }
 async function keepMine(id) { const r = await ask("keep_mine", id); if (!r.ok) return; await refresh(); toast("Remembered. Next time I do that step the way you did.", "good", { name: "See the steps", run: () => { wantTask = r.task.id; go("tasks"); } }); }
 async function watch() { if ((await ask("record")).ok) await refresh(); }
-async function stopWatching() {
-  const r = await ask("stop_record"); await refresh();
-  if (!r.ok) return;
-  if (!r.steps.length) return toast("I saw nothing I can repeat. Start again and do the job in another window.", "wait");
-  draft = { name: "", steps: r.steps }; savedCopy = ""; if (page !== "tasks") go("tasks"); else openDraft?.();
-  toast(`I learned ${r.steps.length} steps. Look through them, give them a name and save.`);
+async function beginWatching() { await ask("record_start"); await refresh(); }
+async function stopWatching() { await ask("stop_record"); await refresh(); }
+/** The shown job is ready, wherever Stop was pressed: its steps open here. */
+async function learned(job) {
+  ask("took_learned");
+  if (!job.steps.length) return toast("I saw nothing I can repeat. Start again and do the job in another window.", "wait");
+  draft = { name: "", steps: job.steps }; savedCopy = ""; if (page !== "tasks") go("tasks"); else openDraft?.();
+  toast(`I learned ${job.steps.length} ${job.steps.length === 1 ? "step" : "steps"}. Look through them, give them a name and save.`);
 }
 let wantTask = "", openDraft = null;
 
@@ -189,7 +192,7 @@ function drawTrack() {
   const id = full.id, mine = { me: " mine", skip: " skip" };
   const who = (e, s, i) => { const el = e.currentTarget; menu(el, WHO, s.who || "agent", async (v) => { const r = await ask("step_by", id, i, v); await refresh(); if (r.ok && v === "me") toast("I stop at that step and call you."); }); };
   const strip = h("div", { class: "track", tabindex: "-1" }, full.steps.map((s, i) => h(i > full.at ? "button" : "div", { class: "block" + (i < full.at ? " done" : i === full.at ? " now" : mine[s.who] || ""), onclick: i > full.at && ((e) => who(e, s, i)) }, icon(i < full.at ? "check" : s.who === "me" ? "hand" : STEP_ICON[s.kind]), h("b", {}, i >= full.at && s.who ? { me: "You do it", skip: "Skipped" }[s.who] : STEP_WORD[s.kind]),
-    h("small", {}, s.kind === "read" ? s.window : s.kind === "send" ? `${s.window}: ${s.text}` : s.window && s.kind === "open" ? s.window : s.what || s.text || s.keys || s.message || s.save || (s.seconds ? s.seconds + " seconds" : "")))));
+    h("small", {}, s.kind === "read" ? s.window : s.kind === "send" ? `${s.window}: ${s.text}` : s.window && s.kind === "open" ? s.window : [s.model, s.effort].filter(Boolean).join(" ") || s.what || s.text || s.keys || s.message || s.save || (s.seconds ? s.seconds + " seconds" : "")))));
   requestAnimationFrame(() => { const n = strip.children[Math.min(full?.at ?? 0, strip.children.length - 1)]; if (!n) return; const left = n.offsetLeft - strip.offsetLeft; strip.scrollLeft = left + n.offsetWidth <= strip.clientWidth ? 0 : left - 60; });
   const last = full.log.at(-1);
   return h("section", { class: "trackbox", "aria-label": "Steps" }, strip, full.steps.length > full.at + 1 && h("span", { class: "hint" }, "Press a coming step to do it yourself or skip it."), last && h("div", { class: "say-line" }, h("time", {}, clock(last.t)), h("span", { class: "grow" }, last.text)));
@@ -242,6 +245,7 @@ function drawChats() {
         n < 9 && h("button", { class: "seat add", onclick: () => { plan.chats.push(newChat(n)); draw(); } }, icon("plus"), "Add a chat"))));
   };
   (async () => {
+    await loadModels();
     installed = (await ask("browsers")).browsers || []; // looked up again each time, so a new profile is there at once
     if (!plan) {
       const last = await ask("last_chats");
@@ -267,17 +271,17 @@ function seat(c, i, draw, next, lastOne) {
       mine.length > 0 && field("Account", pick(c.account || "", [{ id: "", name: "The one signed in now" }, ...mine.map((a) => ({ id: a.id, name: a.name, about: readyText(a) }))], (v) => { c.account = v; draw(); })), chosen && busyUntil(chosen) > 0 && h("p", { class: "warn" }, readyText(chosen)),
       !c.account && field("Browser", pick(c.browser, installed.map((x) => ({ id: x.id, name: x.name })), (v) => { c.browser = v; c.profile = ""; draw(); }, { place: "Usual browser", disabled: !installed.length })),
       !c.account && b?.profiles.length > 0 && profileField(b, c.profile, (v) => { c.profile = v; draw(); }), twin < i && h("p", { class: "warn" }, `Same ${c.account ? "account" : "site and profile"} as chat ${twin + 1}`),
-      plan.mode === "each" && field("Its question", input(c.question, (v) => (c.question = v), { area: true }))),
+      ...modelFields(c, c.url, draw), plan.mode === "each" && field("Its question", input(c.question, (v) => (c.question = v), { area: true }))),
     next && h("footer", {}, icon(lastOne ? (plan.rounds > 1 ? "repeat" : "check") : "arrow-right"), next));
 }
 
 // ------------------------------------------------------------------ Saved tasks
 const KINDS = {
-  do: ["Do something (AI)", "Say it in your own words"], open: ["Open", "A website, app or folder"], send: ["Ask a chat", "Paste a question and send it"], read: ["Wait for the answer", "Save what the chat answers"],
+  do: ["Do something (AI)", "Say it in your own words"], open: ["Open", "A website, app or folder"], send: ["Ask a chat", "Paste a question and send it"], model: ["Choose the model", "Such as Sonnet 5.6, High"], read: ["Wait for the answer", "Save what the chat answers"],
   button: ["Press a button", "By its name, such as Log out"], popups: ["Close pop-ups", "Not now, No thanks, Reject all"],
   type: ["Type in a box", "By its name, such as Search"], signin: ["Sign in", "With one of your accounts"], signout: ["Sign out", "Of one of your accounts"],
   attach: ["Attach files", "Put files into a chat"], download: ["Download", "Press Download and wait for the file"], tofile: ["Save as a file", "Write saved text to a file"],
-  copy: ["Copy", "Save selected text"], paste: ["Paste text", "Where the cursor is"], press: ["Press keys", "Such as ctrl+t"], wait: ["Wait", "Some seconds"], me: ["Wait for me", "I do something myself"],
+  copy: ["Copy", "Selected text, or what a button copied"], paste: ["Paste text", "Where the cursor is"], press: ["Press keys", "Such as ctrl+t"], wait: ["Wait", "Some seconds"], me: ["Wait for me", "I do something myself"],
 };
 let draft = null, savedCopy = "";
 const fresh = () => ({ name: "", says: "", steps: [{ kind: "open", what: "", window: "", slot: "as_is" }] });
@@ -287,7 +291,7 @@ function drawTasks() {
   const box = h("div", { class: "split" });
   let list = [];
   const edit = (t) => { draft = t && structuredClone(t); savedCopy = JSON.stringify(draft); draw(); };
-  const load = async () => { installed = (await ask("browsers")).browsers || []; list = (await ask("tasks")).tasks || []; const t = list.find((x) => x.id === wantTask); wantTask = ""; t ? edit(t) : draw(); };
+  const load = async () => { await loadModels(); installed = (await ask("browsers")).browsers || []; list = (await ask("tasks")).tasks || []; const t = list.find((x) => x.id === wantTask); wantTask = ""; t ? edit(t) : draw(); };
   openDraft = () => draw();
   const draw = () => box.replaceChildren(
     h("aside", { class: "rail" }, h("header", {}, h("h1", { class: "grow" }, "Saved tasks"), btn("New", async () => { if (await mayLeave()) edit(fresh()); }, { ic: "plus", small: true, kind: "main-b" })),
@@ -300,8 +304,11 @@ function drawTasks() {
   return [watching, box];
 }
 function watchPanel() {
-  const steps = S.recording.steps;
-  return h("section", { class: "panel watch" }, h("div", { class: "head" }, h("i", { class: "live" }), h("div", { class: "grow" }, h("h1", {}, "I am watching"), h("p", { class: "hint" }, "Go to your other windows and do the job once, calmly. Come back here when it is finished.")), btn("I am done", stopWatching, { kind: "main-b", ic: "check" })),
+  const { steps, state } = S.recording, call = (name) => async () => { await ask(name); await refresh(); };
+  return h("section", { class: "panel watch" }, h("div", { class: "head" }, state === "on" && h("i", { class: "live" }), h("div", { class: "grow" }, h("h1", {}, { ready: "Ready to watch", on: "I am watching", paused: "Paused" }[state]),
+      h("p", { class: "hint" }, state === "ready" ? "Open the windows you need first. Nothing is watched before you press Start. The small bar stays over everything, and you can drag it." : "Do the job once, calmly. The small bar has Pause, Undo and Stop.")),
+      state === "ready" ? [btn("Close", call("record_cancel"), { ic: "x" }), btn("Start", beginWatching, { kind: "main-b", ic: "play" })]
+        : [state === "on" ? btn("Pause watching", call("record_pause"), { ic: "pause" }) : btn("Go on", beginWatching, { ic: "play" }), btn("Undo", call("record_undo"), { ic: "undo", disabled: !steps.length }), btn("Stop", stopWatching, { kind: "main-b", ic: "square" })]),
     steps.length ? h("ol", {}, steps.map((s, i) => h("li", {}, h("b", {}, i + 1), h("span", {}, s)))) : h("p", { class: "hint" }, "Your steps show here one by one."),
     h("p", { class: "hint" }, "I never read passwords. A password box becomes a step that you do yourself."));
 }
@@ -324,6 +331,15 @@ function findButton(set) {
   const el = btn("Show its buttons", async () => { const r = await ask("window_buttons"); if (!r.ok) return; r.buttons.length ? menu(el, r.buttons.map((n) => ({ id: n, name: n, about: r.window })), "", set) : toast(`I see no buttons in ${r.window}.`, "wait"); }, { ic: "mouse-pointer-2" });
   return el;
 }
+/** The model and effort of a chat. The names come from the site's own menu; any other name can be typed. */
+let modelNames = {}, efforts = [];
+function modelFields(o, url, draw) {
+  const list = [...new Set(url ? modelNames[hostOf(url)] || [] : Object.values(modelNames).flat())];
+  const pickOne = btn("", () => menu(pickOne, list.map((n) => ({ id: n, name: n })), o.model || "", (v) => { o.model = v; draw(); }), { ic: "chevron-down", title: "Models I know" });
+  return [field("Model", h("div", { class: "with" }, input(o.model, (v) => (o.model = v), { place: "As it is now", max: 60 }), list.length > 0 && pickOne)),
+    field("Effort", pick(o.effort || "", [{ id: "", name: "As it is now" }, ...efforts.map((n) => ({ id: n, name: n }))], (v) => (o.effort = v)))];
+}
+const loadModels = async () => { const r = await ask("models"); if (r.ok) { modelNames = r.models; efforts = r.efforts; } };
 const opened = new WeakSet(); // steps whose note is showing
 function moreFields(s) {
   return h("div", { class: "more" }, field("Who does it", pick(s.who || "agent", WHO, (v) => (s.who = v))), field("Note: what to do if something unexpected happens", input(s.note, (v) => (s.note = v), { place: "Example: If a pop-up asks to save the password, press Never.", max: 400 }), "", true));
@@ -331,7 +347,7 @@ function moreFields(s) {
 function stepFields(s, names, draw) {
   const tick = (key, label) => h("div", { class: "tick" }, toggle(!!s[key], (v) => { s[key] = v; }, label), label);
   const text = (label, key, place, opt = {}) => field(label, input(s[key], (v) => (s[key] = v), { place, area: opt.area, max: opt.max }), opt.hint, opt.wide);
-  const win = (label = "In which window") => field(label, pick(s.window || "", [...(["send", "read"].includes(s.kind) ? [] : [{ id: "", name: "The one in front" }]), ...names().map((n) => ({ id: n, name: n }))], (v) => (s.window = v), { place: names().length ? "Choose" : "Name a window in an Open step" }));
+  const win = (label = "In which window") => field(label, pick(s.window || "", [...(["send", "read", "model"].includes(s.kind) ? [] : [{ id: "", name: "The one in front" }]), ...names().map((n) => ({ id: n, name: n }))], (v) => (s.window = v), { place: names().length ? "Choose" : "Name a window in an Open step" }));
   const placeField = () => field("Place", pick(s.slot || "as_is", [{ id: "as_is", name: "Leave as it opens" }, { id: "auto", name: "Share the screen", about: "All windows with this choice, side by side" }, { id: "auto-left", name: "Share the left half" }, { id: "auto-right", name: "Share the right half" }, { id: "full", name: "Whole screen" }, { id: "left", name: "Left half" }, { id: "right", name: "Right half" }, { id: "top-left", name: "Top left quarter" }, { id: "top-right", name: "Top right quarter" }, { id: "bottom-left", name: "Bottom left quarter" }, { id: "bottom-right", name: "Bottom right quarter" }, { id: "third-1", name: "Left third" }, { id: "third-2", name: "Middle third" }, { id: "third-3", name: "Right third" }], (v) => (s.slot = v)));
   const account = () => field("Account", pick(s.account || "", S.accounts.map((a) => ({ id: a.id, name: a.name, about: `${siteName(a)}, ${a.plan}` })), (v) => { s.account = v; if (s.kind === "signin" && !s.window) s.window = S.accounts.find((a) => a.id === v).name; draw(); }, { place: S.accounts.length ? "Choose" : "Add one on the Accounts page" }));
   const kind = field("Step", pick(s.kind, Object.entries(KINDS).map(([id, [name, about]]) => ({ id, name, about })), (v) => { for (const k of Object.keys(s)) if (!["kind", "window", "text", "note", "who"].includes(k)) delete s[k]; s.kind = v; if (v === "open" || v === "signin") s.slot = "as_is"; if (v === "wait") s.seconds = 5; if (v === "copy") s.what = "selection"; draw(); }));
@@ -340,16 +356,17 @@ function stepFields(s, names, draw) {
       placeField(),
       installed.length > 0 && field("Browser", pick(s.browser || "", [{ id: "", name: "Not a website" }, ...installed.map((x) => ({ id: x.id, name: x.name }))], (v) => { s.browser = v; s.profile = ""; draw(); })),
       s.browser && many(s) > 0 && profileField(browserOf(s), s.profile, (v) => (s.profile = v))],
-    button: () => [win(), text("The button's name", "what", "Example: Log out", { max: 80 }), field("Or choose it", findButton((v) => { s.what = v; draw(); })), field("If there are more", pick(s.pick || "", [{ id: "", name: "The first" }, { id: "last", name: "The last" }], (v) => (s.pick = v))), tick("optional", "Go on if it isn't there")],
+    button: () => [win(), s.spot && field("It looks like this", h("div", { class: "look" }, h("img", { src: `data:image/png;base64,${s.spot.pic}`, alt: "The button you pressed" }), btn("Use a name instead", () => { delete s.spot; draw(); }, { small: true }))), text("The button's name", "what", "Example: Log out", { max: 80 }), field("Or choose it", findButton((v) => { s.what = v; draw(); })), field("If there are more", pick(s.pick || (s.nth ? String(s.nth) : ""), [{ id: "", name: "The best match" }, { id: "last", name: "The lowest one" }, ...[1, 2, 3, 4, 5, ...(s.nth > 5 ? [s.nth] : [])].map((n) => ({ id: String(n), name: `Number ${n} from the top` }))], (v) => { delete s.nth; delete s.pick; if (v === "last") s.pick = v; else if (v) s.nth = +v; })), tick("optional", "Go on if it isn't there")],
     popups: () => [win()],
     attach: () => [win("Which chat"), field("Or choose them", btn("Choose files", async () => { const r = await ask("choose_file"); if (r.ok && r.paths) { s.what = r.paths; draw(); } }, { ic: "paperclip" })), text("Files", "what", "One file on each line. {{Download}} is the file downloaded before", { area: true, wide: true })],
     download: () => [win(), text("The button's name", "what", "Example: Download", { max: 80 }), field("Or choose it", findButton((v) => { s.what = v; draw(); })), text("Save where it is as", "save", "Download", { max: 60 })],
     tofile: () => [text("File name", "what", "Example: Answer.txt", { max: 80, hint: "Goes to Documents, Nyenz Automation Agent. An older file is never written over." }), text("What goes in it", "text", "{{ChatGPT}}", { area: true, wide: true })],
     signin: () => [account(), text("Call this window", "window", "Example: ChatGPT", { max: 60 }), placeField()], signout: () => [account(), win()],
     type: () => [win(), text("The box's name", "what", "Empty: where the cursor is", { max: 80 }), tick("enter", "Press Enter after"), text("Text", "text", "", { area: true, wide: true })],
+    model: () => [win("Which chat"), ...modelFields(s, "", draw)],
     send: () => [win("Which chat"), text("Question", "text", "", { area: true, wide: true })],
     read: () => [win("Which chat"), text("Save the answer as", "save", s.window || "Answer", { max: 60 }), field("What to take", pick(s.take || "", [{ id: "", name: "The whole answer" }, { id: "code", name: "Only the code" }, { id: "panel", name: "The side panel", about: "Such as Claude's artifact beside the chat" }], (v) => (s.take = v)))],
-    copy: () => [win(), field("Copy", pick(s.what || "selection", [{ id: "selection", name: "What is selected" }, { id: "all", name: "Everything (Ctrl+A)" }, { id: "clipboard", name: "What a Copy button copied" }], (v) => (s.what = v))), text("Save as", "save", "Copied", { max: 60 })],
+    copy: () => [win(), field("Copy", pick(s.what || "selection", [{ id: "selection", name: "What is selected" }, { id: "all", name: "Everything (Ctrl+A)" }, { id: "clipboard", name: "What a Copy button copied" }, { id: "mine", name: "My own last message" }], (v) => (s.what = v))), text("Save as", "save", "Copied", { max: 60 })],
     paste: () => [win(), tick("enter", "Press Enter after"), text("Text", "text", "", { area: true, wide: true })], press: () => [win(), text("Keys", "keys", "ctrl+t", { max: 40 })],
     wait: () => [field("Seconds", input(String(s.seconds || 5), (v) => (s.seconds = parseInt(v.replace(/\D/g, ""), 10) || 0), { max: 5 }))],
     me: () => [text("Tell me", "message", "Example: Check the text, then press Continue", { wide: true })], do: () => [text("What should I do?", "text", "Example: Search for shoes on this page", { area: true, wide: true })],
@@ -517,7 +534,7 @@ function drawSettings() {
   const browserBox = h("div", { style: "display:contents" });
   ask("browsers").then((r) => { installed = r.browsers || []; browserBox.replaceChildren(choose("browser", "Browser for websites", "Choose the one where you are signed in.", [{ id: "", name: "First one found" }, ...installed.map((b) => ({ id: b.id, name: b.name }))])); });
   return [h("h1", {}, "Settings"), h("div", { class: "cols" },
-    h("section", { class: "card" }, h("h2", {}, "While it works"), h("div", {}, flip("start_with_windows", "Start with Windows", "Starts quietly beside the clock and goes on with open tasks."), flip("side_by_side", "Use the waiting time", "While one task waits for an answer, the next one may start. Only one ever uses the mouse."), flip("quiet", "Leave me the mouse", "While you use the mouse, buttons are pressed without it where Windows allows that."), flip("close_popups", "Close pop-ups by itself", "Only harmless ones: Not now, No thanks, Reject all."), flip("keep_awake", "Keep the laptop awake", "Only while a task runs. The screen stays on too, so Windows does not lock itself."),
+    h("section", { class: "card" }, h("h2", {}, "While it works"), h("div", {}, flip("start_with_windows", "Start with Windows", "Starts quietly beside the clock and goes on with open tasks."), flip("ask_on_top", "Ask me over everything", "When I need you and this app is not in front, a small bar shows my question over your other windows."), flip("side_by_side", "Use the waiting time", "While one task waits for an answer, the next one may start. Only one ever uses the mouse."), flip("quiet", "Leave me the mouse", "While you use the mouse, buttons are pressed without it where Windows allows that."), flip("close_popups", "Close pop-ups by itself", "Only harmless ones: Not now, No thanks, Reject all."), flip("keep_awake", "Keep the laptop awake", "Only while a task runs. The screen stays on too, so Windows does not lock itself."),
       choose("park_minutes", "Wait for me", "After this long I start the next task and keep my question open.", num([1, 5, 10, 30, 60], "min")), choose("ai_max_turns", "Most AI steps in one task", "Stops a task that is going nowhere.", num([10, 20, 40, 60], "steps")), browserBox)),
     h("div", { class: "stack" }, h("section", { class: "card" }, h("h2", {}, "Look"), part(() => [S.settings.theme], () => THEMES.map(([id, name, c]) => h("button", { class: "theme" + (S.settings.theme === id ? " on" : ""), "aria-pressed": String(S.settings.theme === id), onclick: async () => { document.documentElement.dataset.theme = id; await set("theme", id); } },
       h("div", { class: "pic", style: `background:${c[0]}` }, h("div", { style: `background:${c[1]}` }), h("div", {}, h("span", { style: `background:${c[2]}` }), h("span", { style: `background:${c[3]};width:45%` }), h("span", { style: `background:${c[2]}` }))), name)), { class: "themes" }), flip("calm", "Less movement", "Turns the small animations off.")),
@@ -538,6 +555,7 @@ async function refresh() {
   if (r.same) { if (!asleep && S) redraw(); return; }
   S = r; full = r.full;
   document.documentElement.classList.toggle("calm", !!S.settings.calm);
+  if (S.learned && !pinged.has("l" + S.learned.id)) { pinged.add("l" + S.learned.id); learned(S.learned); }
   for (const run of runs()) if (run.ask && !pinged.has(run.id + run.ask.since)) { pinged.add(run.id + run.ask.since); if (page !== "desk") toast(`${run.name} needs you`, "wait", { name: "Show", run: () => go("desk") }); }
   for (const n of S.news) if (!pinged.has("n" + n.t)) { pinged.add("n" + n.t); toast(n.text, "good", { name: "Accounts", run: () => go("accounts") }); }
   const now = JSON.stringify([waiting(), S.paused]);

@@ -47,8 +47,9 @@ def self_test() -> int:
         from PIL import Image
 
         from nyenz_agent import accounts, api, laptop, local_ai, voice
+        from nyenz_agent.desktop import looks
 
-        assert accounts and laptop and voice
+        assert looks and accounts and laptop and voice
         assert mss and pystray and webview and Image and api
         if sys.platform == "win32":
             from nyenz_agent.desktop import real_desktop

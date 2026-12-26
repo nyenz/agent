@@ -62,6 +62,10 @@ user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
 user32.MonitorFromWindow.restype = wintypes.HANDLE
 user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MonitorInfo)]
 user32.IsZoomed.argtypes = [wintypes.HWND]
+user32.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+user32.MonitorFromPoint.restype = wintypes.HANDLE
+user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
 
 
 def _window_and_area(hwnd: int) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]]:
@@ -70,6 +74,15 @@ def _window_and_area(hwnd: int) -> tuple[tuple[int, int, int, int], tuple[int, i
     user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info))  # 2: the nearest screen
     a = info.rcWork
     return (r.left, r.top, r.right - r.left, r.bottom - r.top), (a.left, a.top, a.right - a.left, a.bottom - a.top)
+
+
+
+def work_area_at(x: int, y: int) -> tuple[int, int, int, int]:
+    """The free part (left, top, width, height) of the screen that holds this point, or of the nearest one."""
+    info = MonitorInfo(cbSize=ctypes.sizeof(MonitorInfo))
+    user32.GetMonitorInfoW(user32.MonitorFromPoint(wintypes.POINT(x, y), 2), ctypes.byref(info))
+    a = info.rcWork
+    return a.left, a.top, a.right - a.left, a.bottom - a.top
 
 
 def fit_on_screen(hwnd: int, centre: bool = False) -> None:
@@ -98,6 +111,15 @@ ROLES = {T_BUTTON: "AXButton", T_CHECK: "AXCheckBox", T_COMBO: "AXComboBox", T_E
          T_SPLIT: "AXMenuButton", T_SLIDER: "AXSlider", T_DOC: "AXTextArea"}
 PATTERN_TEXT = 10014
 SHELL = {"Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow"}
+
+
+class CursorInfo(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD), ("hCursor", wintypes.HANDLE), ("ptScreenPos", wintypes.POINT)]
+
+
+user32.GetCursorInfo.argtypes = [ctypes.POINTER(CursorInfo)]
+user32.LoadCursorW.argtypes = [wintypes.HINSTANCE, ctypes.c_void_p]
+user32.LoadCursorW.restype = wintypes.HANDLE
 user32.WindowFromPoint.argtypes = [wintypes.POINT]
 user32.WindowFromPoint.restype = wintypes.HWND
 user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
@@ -512,36 +534,103 @@ class WindowsDesktop:
         down = lambda vk: bool(user32.GetAsyncKeyState(vk) & 0x8000)  # noqa: E731
         return {n for n, vks in (("ctrl", (0x11,)), ("alt", (0x12,)), ("shift", (0x10,)), ("win", (0x5B, 0x5C))) if any(down(v) for v in vks)}
 
-    def under_pointer(self) -> dict | None:
-        """The named control under the mouse. 'win' is None for our own app, the taskbar and the Start menu."""
+    def under_pointer(self, at: tuple[int, int] | None = None) -> dict | None:
+        """The control under the mouse. 'win' is None for our own app, the taskbar and the Start menu.
+
+        A control without a name gets 'spot': its place and a small picture of it. 'nth': which one of several with the same name."""
         uia, _ = _uia()
-        point = wintypes.POINT()
-        user32.GetCursorPos(ctypes.byref(point))
+        point = wintypes.POINT(*at) if at else wintypes.POINT()
+        if at is None:
+            user32.GetCursorPos(ctypes.byref(point))
         top = user32.GetAncestor(user32.WindowFromPoint(point), 2)
         kind = ctypes.create_unicode_buffer(80)
         user32.GetClassNameW(top, kind, 80)
         win = None if kind.value in SHELL else self._win(top)
-        hit = {"name": "", "type": 0, "win": win, "last": False}
+        hit = {"name": "", "type": 0, "win": win, "last": False, "x": point.x, "y": point.y}
         if win is None:
             return hit
+        press, near = self._hand_shown(), ""
+        look = self._patch(win, point.x, point.y)  # now, before the press changes the page
         try:
             el, walker = uia.ElementFromPoint(point), uia.ControlViewWalker
             for _ in range(7):
                 if el is None:
                     break
                 kind_of, name = el.CurrentControlType, str(el.CurrentName or "").strip()
-                if kind_of in (T_EDIT, T_DOC) or (kind_of in ROLES and name):
+                if kind_of == T_EDIT or (kind_of == T_DOC and not press) or (kind_of in ROLES and kind_of != T_DOC and name):
                     hit.update(name=name, type=kind_of)
                     break
+                if kind_of == T_DOC:
+                    break
+                press = press or kind_of in ROLES
+                near = near or name[:80]
                 el = walker.GetParentElement(el)
         except Exception:  # the page redrew under the mouse
             return hit
-        if hit["name"] in {"Close", "Minimize", "Maximize", "Restore"} and point.y < win.y + 50:
+        if point.y < win.y + 50 and hit["name"] in {"Close", "Minimize", "Maximize", "Restore"}:
             return hit | {"win": None}  # the window's own corner buttons are no part of the job
-        if hit["type"] in (T_BUTTON, T_LINK):
-            same = [c for c in self.controls(win.hwnd) if c["name"].strip() == hit["name"]]
-            hit["last"] = len(same) > 1 and point.y >= max(c["y"] for c in same)
+        if not hit["type"]:
+            return hit | {"spot": look, "near": near, "press": press or win.exe not in BROWSERS}
+        if hit["type"] in (T_BUTTON, T_LINK, T_LISTITEM, T_TREEITEM, T_MENUITEM, T_SPLIT):
+            same = sorted((c for c in self.controls(win.hwnd) if c["name"].strip() == hit["name"]), key=lambda c: (c["y"], c["x"]))
+            if len(same) > 1:
+                hit["last"] = point.y >= max(c["y"] for c in same)
+                hit["nth"] = next((n for n, c in enumerate(same, 1) if c["x"] <= point.x <= c["x"] + c["w"] and c["y"] <= point.y <= c["y"] + c["h"]), 0)
         return hit
+
+    @staticmethod
+    def _hand_shown() -> bool:
+        """The mouse shows a hand: what is under it can be pressed, whatever the page calls it."""
+        info = CursorInfo(ctypes.sizeof(CursorInfo))
+        return bool(user32.GetCursorInfo(ctypes.byref(info))) and info.hCursor == user32.LoadCursorW(None, 32649)
+
+    def _patch(self, win: Win, x: int, y: int) -> dict | None:
+        """A small grey picture around a point, with the point's place in it and in the window."""
+        import base64
+
+        w, h = 84, 52
+        left, top = max(win.x, min(x - w // 2, win.x + win.w - w)), max(win.y, min(y - h // 2, win.y + win.h - h))
+        try:
+            image = self._shot(left, top, w, h).convert("L")
+        except Exception:
+            return None
+        out = io.BytesIO()
+        image.save(out, "PNG")
+        return {"x": left - win.x, "y": top - win.y, "w": win.w, "h": win.h, "px": x - left, "py": y - top, "pic": base64.b64encode(out.getvalue()).decode()}
+
+    @staticmethod
+    def _shot(left: int, top: int, w: int, h: int):
+        import mss
+        from PIL import Image
+
+        with mss.mss() as grabber:
+            shot = grabber.grab({"left": left, "top": top, "width": w, "height": h})
+        return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+
+    def find_picture(self, hwnd: int, spot: dict) -> tuple[int, int] | None:
+        """Where the button with this look is now: first at its old place, then anywhere in the window."""
+        import base64
+
+        import numpy as np
+        from PIL import Image
+
+        from .looks import find
+
+        win = self._win(hwnd)
+        if win is None or win.minimized:
+            return None
+        self.move_away(win)
+        want = np.asarray(Image.open(io.BytesIO(base64.b64decode(spot["pic"]))).convert("L"), np.float32)
+        have = np.asarray(self._shot(win.x, win.y, win.w, win.h).convert("L"), np.float32)
+        at = find(have, want, (spot["x"], spot["y"]) if abs(win.w - spot["w"]) < 30 and abs(win.h - spot["h"]) < 30 else None)
+        return (win.x + at[0] + spot["px"], win.y + at[1] + spot["py"]) if at else None
+
+    def move_away(self, win: Win) -> None:
+        """The mouse itself can change how a button looks. It waits at the window's edge while the button is searched."""
+        from ..freefall.act.events import OSEvent
+
+        self.backend.post(OSEvent("mouse_move", x=win.x + win.w - 6, y=win.y + win.h // 2))
+        time.sleep(0.25)
 
     def typing_box(self) -> dict | None:
         """The box the person types in, with what it held before."""

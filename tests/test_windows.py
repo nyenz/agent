@@ -186,6 +186,126 @@ def test_a_job_shown_once_is_done_again(runner, desk, site):
     assert sum(w.title.lower().startswith("results fern") for w in desk.windows()) == 2, "the person's window and the agent's own"
 
 
+class Hands:
+    """The person's own mouse and keys, without the agent's mark."""
+
+    def __init__(self, desk, title):
+        import ctypes
+
+        self.u, self.desk = ctypes.windll.user32, desk
+        self.win = next(w for w in desk.windows() if w.title.startswith(title))
+        desk.focus(self.win.hwnd)
+
+    def at(self, x, y, button="left"):
+        self.u.SetCursorPos(x, y)
+        time.sleep(0.4)
+        down, up = (2, 4) if button == "left" else (8, 16)
+        self.u.mouse_event(down, 0, 0, 0, 0)
+        time.sleep(0.12)
+        self.u.mouse_event(up, 0, 0, 0, 0)
+        time.sleep(1.3)
+
+    def click(self, name, last=False, button="left"):
+        same = [c for c in self.desk.controls(self.win.hwnd) if c["name"].startswith(name)]
+        assert same, (name, [c["name"] for c in self.desk.controls(self.win.hwnd)])
+        c = max(same, key=lambda c: c["y"]) if last else min(same, key=lambda c: c["y"])
+        self.at(c["x"] + c["w"] // 2, c["y"] + c["h"] // 2, button)
+
+    def keys(self, *codes):
+        for code in codes:
+            self.u.keybd_event(code, 0, 0, 0)
+            time.sleep(0.06)
+        for code in reversed(codes):
+            self.u.keybd_event(code, 0, 2, 0)
+        time.sleep(0.25)
+
+
+def test_hi_wait_copy_paste_in_one_chat_is_understood(runner, desk, site):
+    """His own test: write hi, wait, copy the answer, paste it in the same chat, wait. With another model, and a button without a name."""
+    from nyenz_agent import steps
+    from nyenz_agent.learn import Recorder
+
+    finish(runner, runner.add("hi", [{"kind": "open", "what": f"{site}/claude.html", "browser": "edge", "window": "C"}]))
+    me = Hands(desk, "Claude test")
+    box = "Write your prompt to Claude"
+    rec = Recorder(desk).start()
+    time.sleep(0.6)
+    me.click("Sonnet 5.6")
+    me.click("More models")
+    me.click("Opus 5.6")
+    me.click(box)
+    me.keys(ord("H"))
+    me.keys(ord("I"))
+    time.sleep(0.5)
+    me.keys(13)
+    time.sleep(4)
+    picture("hi-answered")
+    me.click("Copy", last=True)
+    assert desk.get_clipboard() == "Hi bb! What are you working on today?"
+    me.click(box)
+    me.keys(17, ord("V"))
+    time.sleep(0.6)
+    me.keys(13)
+    time.sleep(5)
+    page = desk.page_box(me.win.hwnd)
+    me.at(page[0] + page[2] - 35, page[1] + 35)  # the button that is only a drawing
+    got = steps.clean(rec.stop())
+    print([{k: v for k, v in s.items() if k != "spot"} for s in got])
+    kinds = [s["kind"] for s in got]
+    assert kinds == ["open", "model", "send", "read", "send", "button", "read"] or kinds == ["open", "model", "send", "read", "send", "read", "button"], kinds
+    sends = [s["text"] for s in got if s["kind"] == "send"]
+    first = next(s["save"] for s in got if s["kind"] == "read")
+    assert sends[0].lower() == "hi" and sends[1] == "{{" + first + "}}", sends
+    assert (got[1]["model"], got[1]["effort"]) == ("Opus 5.6", "High")
+    assert next(s for s in got if s["kind"] == "button")["spot"]["pic"]
+    me.u.SetCursorPos(5, 5)
+    run = finish(runner, runner.add("hi-again", got))
+    log = [x["text"] for x in run["log"]]
+    assert run["saved"][first] == "Hi bb! What are you working on today?", log
+    assert f"{first} 2" in run["saved"] and run["saved"][f"{first} 2"].startswith("Number 2 with Opus 5.6: you sent 37 letters"), run["saved"]
+    assert "Changed the model to Opus 5.6" in log and "Found the button by its look" in log, log
+    assert sum(w.title.startswith("Panel opened") for w in desk.windows()) == 2
+
+
+def test_my_own_message_and_right_click_paste(runner, desk, site):
+    from nyenz_agent import steps
+    from nyenz_agent.learn import Recorder
+
+    finish(runner, runner.add("own", [{"kind": "open", "what": f"{site}/claude.html", "browser": "edge", "window": "C"}]))
+    me = Hands(desk, "Claude test")
+    box = "Write your prompt to Claude"
+    rec = Recorder(desk).start()
+    time.sleep(0.6)
+    me.click(box)
+    me.keys(ord("O"))
+    me.keys(ord("K"))
+    time.sleep(0.5)
+    me.keys(13)
+    time.sleep(4)
+    page = desk.page_box(me.win.hwnd)
+    me.u.SetCursorPos(page[0] + page[2] - 130, page[1] + 45)  # over my own message: its Copy button shows
+    time.sleep(0.8)
+    me.click("Copy")
+    me.click(box, button="right")
+    picture("right-click")
+    menu = next(((c["x"], c["y"], c["w"], c["h"]) for w in [*desk.windows(), desk.foreground()] if w for c in desk.controls(w.hwnd) if c["name"].startswith("Paste")), None)
+    if menu:
+        me.at(menu[0] + menu[2] // 2, menu[1] + menu[3] // 2)
+    else:  # this Edge draws its menu out of reach of a test: the keyboard does it
+        me.keys(27)
+        me.click(box)
+        me.keys(17, ord("V"))
+    time.sleep(0.5)
+    me.keys(13)
+    time.sleep(4)
+    got = steps.clean(rec.stop())
+    print(bool(menu), got)
+    me.u.SetCursorPos(5, 5)
+    kinds = [s["kind"] for s in got]
+    assert "me" not in kinds and any(s.get("what") == "mine" for s in got), got
+    assert [s["text"] for s in got if s["kind"] == "send"][1] == "{{My message}}", got
+
+
 def test_signing_in_and_changing_accounts_on_a_real_page(runner, desk, site):
     """A test site with a corner menu, a Google button and Google's list, in real Edge."""
     one, two = (runner.accounts.save({"name": n, "site": "other", "url": f"{site}/login.html", "email": e, "browser": "edge"})
