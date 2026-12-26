@@ -1,0 +1,26 @@
+{
+ "manifest_version": 3,
+ "name": "Nyenz Automation Agent",
+ "version": "1.0.0",
+ "description": "Lets the Nyenz Automation Agent app on this computer work in its own tabs while you use the laptop. It talks to that app only.",
+ "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApkWiVijiRk4ouA/RM2DxVr0gbs9wa7HD0lplJPBdqSOdKEZcktDerYBpT5VnOTx3QOmV2DvHpSyo+2774XR1rWbiPi5TCPariNpiYZ08b409A2uPNPd7H6v2yryAo/lp4OxJ07hk46n9c22wXANaoT9K4bcwJ64pCjTJtMe35xyi+7NXjj9wp5BEUugaL3YF/5dHK/xqHh/NEVoBL8AX6YbM0qebWWMvCMDmHJo5EpN9btMdMxalIlXHwUqm9H0rwV8ldvmeU+9GU+4w2YIF7ewV5fCEYCOaaFGSdyiUR6o70AHOfflvrgx3jwq+7KA+5mDAT3VCiVxi0WTfxd5iJwIDAQAB",
+ "minimum_chrome_version": "120",
+ "permissions": [
+  "tabs",
+  "scripting",
+  "storage",
+  "alarms"
+ ],
+ "host_permissions": [
+  "<all_urls>"
+ ],
+ "background": {
+  "service_worker": "worker.js"
+ },
+ "icons": {
+  "128": "icon.png"
+ },
+ "action": {
+  "default_title": "Nyenz Automation Agent"
+ }
+}

@@ -9,16 +9,19 @@ import json
 import logging
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
 import webbrowser
 from pathlib import Path
 
-from . import APP_NAME, __version__, accounts, keys, laptop, learn, models, speedtest, updater, voice
+from . import APP_NAME, __version__, accounts, browsers, keys, laptop, learn, models, speedtest, updater, voice
 from . import steps as steps_mod
+from .background import why_not
 from .brains import ONLINE, BrainError, Brains
 from .desktop import autostart
+from .desktop.base import DesktopError
 from .local_ai import MODELS, LocalAI
 from .logs import log_path
 from .paths import data_dir, old_results_dir
@@ -26,7 +29,7 @@ from .runner import OPEN, Runner
 from .store import Folder, Settings, read_json, write_json
 
 log = logging.getLogger(__name__)
-PLAIN = (ValueError, BrainError, updater.UpdateError, steps_mod.StepFailed)
+PLAIN = (ValueError, DesktopError, BrainError, updater.UpdateError, steps_mod.StepFailed)
 
 
 def call(fn):
@@ -107,7 +110,7 @@ class Api:
         with r.lock:
             runs = sorted(r.items.values(), key=lambda i: i["created"], reverse=True)[:200]
             rows = [{k: run.get(k) for k in
-                     ("id", "name", "status", "at", "now", "error", "ask", "created", "ended", "source", "step_since", "learned", "wake_at")} 
+                     ("background", "id", "name", "status", "at", "now", "error", "ask", "created", "ended", "source", "step_since", "learned", "wake_at")} 
                     | {"total": len(run["steps"]), "can_keep": self._can_keep(run),
                        "can_learn": bool(run.get("way")) and len(run["steps"]) == 1 and run["status"] == "done"}
                     for run in runs]
@@ -166,19 +169,19 @@ class Api:
             raise ValueError("Write what I should do first.")
         known = learn.known_task(text, self._tasks.all())
         if known:  # shown or learned before: no thinking needed
-            return {"id": self._runner.add(known["name"], known["steps"], f"task:{known['id']}"), "known": known["name"]}
+            return {"id": self._runner.add(known["name"], known["steps"], f"task:{known['id']}", background=bool(known.get("background"))), "known": known["name"]}
         return {"id": self._runner.add(text.splitlines()[0][:80], [{"kind": "do", "text": text}], "task")}
 
     @call
-    def start_steps(self, name, steps, task_id=""):
-        return {"id": self._runner.add(str(name or "Task"), steps, f"task:{task_id}" if task_id else "saved")}
+    def start_steps(self, name, steps, task_id="", background=False):
+        return {"id": self._runner.add(str(name or "Task"), steps, f"task:{task_id}" if task_id else "saved", background=bool(background))}
 
     @call
     def start_chats(self, plan):
         steps = steps_mod.chat_steps(plan)
         write_json(data_dir() / "last_chats.json", plan)
         title = {"same": "Ask", "each": "Ask", "pass": "Pass along"}[plan["mode"]] + ": " + (str(plan.get("question") or "") or "a question per chat")
-        return {"id": self._runner.add(re.sub(r"\s+", " ", title)[:80], steps, "chats", plan)}
+        return {"id": self._runner.add(re.sub(r"\s+", " ", title)[:80], steps, "chats", plan, bool(plan.get("background")))}
 
     @call
     def last_chats(self):
@@ -207,6 +210,30 @@ class Api:
     @call
     def restore_run(self, run_id):
         self._runner.restore(run_id)
+
+    # ------------------------------------------------------------ the browser add-on
+    @call
+    def show_page(self, run_id):
+        self._runner.show_page(run_id)
+
+    @call
+    def addon(self):
+        """The browser profiles and whether the add-on is in them."""
+        self._runner.bridge.start()
+        return {"profiles": self._runner.bridge.list(), "folder": str(self._runner.bridge.folder())}
+
+    @call
+    def addon_page(self, browser, profile):
+        """The browser's own page for add-ons, in this profile."""
+        b = next((b for b in self._scan() if b["id"] == browser), None)
+        if b is None:
+            raise ValueError("That browser is not on this computer.")
+        subprocess.Popen(browsers.command(b, "chrome://extensions/", str(profile)), close_fds=True)
+
+    @call
+    def addon_check(self, browser, profile):
+        """Say hello to the add-on in this profile."""
+        self._runner.bridge.reach(str(browser), str(profile), 12)
 
     # ------------------------------------------------------------ accounts and their timers
     def _full_note(self) -> str:
@@ -391,7 +418,7 @@ class Api:
                 return None
             ask = run["ask"]
             return {"mode": "ask", "id": run["id"], "name": run["name"], "parked": run["status"] == "parked", "more": len(waiting) - 1,
-                    **{k: ask.get(k) for k in ("kind", "message", "window", "copy", "wants_text", "since")}}
+                    **{k: ask.get(k) for k in ("kind", "message", "window", "copy", "wants_text", "since", "page")}}
 
     @call
     def bar(self):
@@ -476,7 +503,9 @@ class Api:
         if not name:
             raise ValueError("Give the task a name.")
         item = (self._tasks.get(task["id"]) if task.get("id") else None) or {}
-        item.update(name=name, steps=steps_mod.clean(task.get("steps")), says=str(task.get("says") or "").strip()[:300])
+        item.update(name=name, steps=steps_mod.clean(task.get("steps")), says=str(task.get("says") or "").strip()[:300], background=bool(task.get("background")))
+        if item["background"] and (why := why_not(item["steps"])):
+            raise ValueError(why)
         return {"task": self._tasks.save(item)}
 
     @call
@@ -686,6 +715,7 @@ class Api:
         if self._recorder:
             self._recorder.stop()
         self._armed, self._recorder = False, None
+        self._runner.bridge.close()
         self._runner.close()
         self._voice.cancel()
         self._engine.stop_download()

@@ -179,7 +179,7 @@ function drawAsk(r) {
   if (answer) answer.addEventListener("keydown", (e) => e.key === "Enter" && say(typed[r.id] || ""));
   return h("div", { class: "ask", role: "alertdialog", "aria-label": title }, h("div", { class: "row" }, icon("hand"), h("h2", { class: "grow" }, title), r.status === "parked" && h("span", { class: "hint" }, r.name)),
     h("p", {}, a.message), a.window && h("span", { class: "hint" }, "In: " + a.window), answer,
-    h("div", { class: "row end" }, a.copy && btn("Copy the text", async () => { if ((await ask("copy_text", a.copy)).ok) toast("Copied. Now paste it with Ctrl+V."); }, { ic: "copy" }),
+    h("div", { class: "row end" }, a.page && btn("Show the page", async () => { await ask("show_page", r.id); await refresh(); }, { ic: "app-window" }), a.copy && btn("Copy the text", async () => { if ((await ask("copy_text", a.copy)).ok) toast("Copied. Now paste it with Ctrl+V."); }, { ic: "copy" }),
       r.status === "parked" && btn("Stop task", async () => { await ask("stop", r.id); await refresh(); }, { ic: "square" }),
       a.kind === "approve" ? [btn("No", () => say("no"), { ic: "x" }), btn("Yes, do it", () => say("yes"), { kind: "main-b", ic: "check" })]
         : ["stuck", "yours"].includes(a.kind) ? [btn("Skip this step", () => say("skip"), { ic: "arrow-right" }), btn(a.kind === "yours" ? "You do it" : "Try again", () => say("again"), { ic: a.kind === "yours" ? "mouse-pointer-2" : "rotate-ccw" }), btn("I did it", () => say("done"), { kind: "main-b", ic: "check" })]
@@ -201,7 +201,7 @@ function drawLine() {
   const sets = { open: runs().filter((r) => OPEN.includes(r.status)), done: runs().filter((r) => r.status === "done"), other: runs().filter((r) => ["failed", "stopped"].includes(r.status)) };
   const none = { open: "Nothing is in line.", done: "No task has finished yet.", other: "Nothing was stopped." };
   return [h("header", {}, h("h2", {}, "Tasks")), h("div", { class: "in-pad" }, tabs(lineTab, [{ id: "open", name: "Open", count: sets.open.length }, { id: "done", name: "Finished", count: sets.done.length }, { id: "other", name: "Stopped", count: sets.other.length }], (v) => { lineTab = v; redraw(); })),
-    h("div", { class: "scroll" }, sets[lineTab].length ? sets[lineTab].map((r) => h("button", { class: "item" + (lit === r.id ? " lit" : ""), onclick: () => { openRun = r.id; go("answers"); } }, h("b", {}, r.name),
+    h("div", { class: "scroll" }, sets[lineTab].length ? sets[lineTab].map((r) => h("button", { class: "item" + (lit === r.id ? " lit" : ""), onclick: () => { openRun = r.id; go("answers"); } }, h("b", {}, r.name, r.background && h("span", { class: "tag" }, "In the background")),
       h("small", { class: r.error ? "bad" : "" }, r.error || (r.ask ? r.ask.message : r.status === "sleeping" ? `Goes on by itself at about ${when(r.wake_at)}` : r.status === "done" ? day(r.ended || r.created) : `${STATUS[r.status][0]}, step ${Math.min(r.at + 1, r.total)} of ${r.total}`)))) : h("p", { class: "empty" }, none[lineTab]))];
 }
 function drawUpdate() {
@@ -237,7 +237,7 @@ function drawChats() {
         h("div", { class: "modes", role: "radiogroup", "aria-label": "How the words travel" }, Object.entries(MODES).map(([id, [name, about]]) => h("button", { class: "mode" + (id === mode ? " on" : ""), role: "radio", "aria-checked": String(id === mode), "aria-label": name, onclick: () => { plan.mode = id; draw(); } }, pic(id), h("span", {}, name, h("small", {}, about))))),
         mode !== "each" && field(mode === "pass" ? "First question" : "Question", q),
         mode === "pass" && [field("Words before each passed answer", input(plan.note, (v) => (plan.note = v), { place: "Improve this answer:" })), field("How many rounds", pick(String(plan.rounds), Array.from({ length: 10 }, (_, i) => ({ id: String(i + 1), name: i ? `${i + 1} rounds` : "1 round" })), (v) => { plan.rounds = +v; draw(); }))],
-        h("p", { class: "hint" }, "I use your own browser, where you are signed in. If a page asks you to prove you are human, you click it and I carry on.")),
+        wherePick(plan), h("p", { class: "hint" }, "I use your own browser, where you are signed in. If a page asks you to prove you are human, you click it and I carry on.")),
         h("div", { class: "in-pad", style: "padding-top:12px" }, btn("Start chats", start, { kind: "main-b", ic: "play" }))),
       h("div", { class: "pane" }, h("div", { class: "bar-row" }, h("span", { class: "hint grow" }, installed.filter((b) => b.profiles.length).map((b) => `${b.profiles.length} ${b.name} ${b.profiles.length === 1 ? "profile" : "profiles"} found`).join(", ") || "No browser profiles found"),
           btn("Scan again", async () => { installed = (await ask("browsers")).browsers || []; draw(); toast("Looked again."); }, { ic: "refresh-cw", small: true }), many(plan.chats[0]) > 1 && btn("One chat for each profile", () => { const c = plan.chats[0], b = browserOf(c); plan.chats = b.profiles.slice(0, 9).map((p) => ({ ...c, browser: b.id, profile: p.folder })); draw(); }, { ic: "plus", small: true })),
@@ -317,15 +317,17 @@ function editor(draw, load, edit) {
   const title = input(draft.name, (v) => (draft.name = v), { place: "Example: Morning windows", max: 80 });
   const says = field("Other words that start it (its name always does)", input(draft.says, (v) => (draft.says = v), { place: "Example: log out of ChatGPT", max: 300 }));
   const save = async () => { if (!draft.name.trim()) { wrong(title, "Give the task a name."); return null; } const r = await ask("save_task", draft); if (!r.ok) return null; draft = structuredClone(r.task); savedCopy = JSON.stringify(draft); toast("Saved."); await load(); return draft; };
-  const start = async () => { const t = changed() || !draft.id ? await save() : draft; if (!t) return; const r = await ask("start_steps", t.name, t.steps, t.id || ""); if (r.ok) await added(r.id); };
+  const start = async () => { const t = changed() || !draft.id ? await save() : draft; if (!t) return; const r = await ask("start_steps", t.name, t.steps, t.id || "", !!t.background); if (r.ok) await added(r.id); };
   const remove = async () => { const t = draft; await ask("delete_task", t.id); edit(null); await load(); toast(`Deleted ${t.name}.`, "good", { name: "Bring it back", run: async () => { await ask("restore_task", t.id); if (page === "tasks") await load(); } }); };
   const move = (i, by) => { const [s] = draft.steps.splice(i, 1); draft.steps.splice(i + by, 0, s); draw(); };
   return [h("div", { class: "title" }, h("div", {}, title), draft.id && btn("Delete", remove, { ic: "trash-2" }), !draft.id && btn("Close", async () => { if (await mayLeave()) edit(null); }, { ic: "x" }), btn("Save", save, { ic: "save" }), btn("Start", start, { kind: "main-b", ic: "play" })),
-    says, h("div", { class: "steps" }, draft.steps.map((s, i) => h("div", { class: "step" }, h("div", { class: "n" }, h("b", {}, i + 1)), h("div", { class: "inner" }, h("div", { class: "fields" }, stepFields(s, names, draw), (s.note || s.who || opened.has(s)) && moreFields(s)),
+    h("div", { class: "pair" }, says, wherePick(draft)), h("div", { class: "steps" }, draft.steps.map((s, i) => h("div", { class: "step" }, h("div", { class: "n" }, h("b", {}, i + 1)), h("div", { class: "inner" }, h("div", { class: "fields" }, stepFields(s, names, draw), (s.note || s.who || opened.has(s)) && moreFields(s)),
       h("div", { class: "acts" }, btn("", () => { opened.has(s) ? opened.delete(s) : opened.add(s); draw(); }, { ic: "pencil", title: "Note and who does it" }), btn("", () => move(i, -1), { ic: "arrow-up", title: "Move up", disabled: i === 0 }), btn("", () => move(i, 1), { ic: "arrow-down", title: "Move down", disabled: i === draft.steps.length - 1 }),
         btn("", () => { draft.steps.splice(i, 1); draw(); }, { ic: "trash-2", title: "Remove step", disabled: draft.steps.length === 1 })))))),
     h("div", { class: "row" }, btn("Add a step", () => { draft.steps.push({ kind: "do", text: "" }); draw(); }, { ic: "plus" }), h("span", { class: "hint grow" }, "To use saved text in a later step, write its name in double curly brackets, like {{ChatGPT}}."))];
 }
+/** On the screen with the mouse, or in web pages of its own while the person uses the laptop. */
+const wherePick = (o) => field("Where it works", pick(o.background ? "back" : "", [{ id: "", name: "On my screen", about: "With the mouse and keyboard" }, { id: "back", name: "In the background", about: "In its own web pages, while you use the laptop. Needs the add-on, see Settings" }], (v) => (o.background = !!v)));
 /** The buttons of the window behind this one, to choose from instead of typing a name. */
 function findButton(set) {
   const el = btn("Show its buttons", async () => { const r = await ask("window_buttons"); if (!r.ok) return; r.buttons.length ? menu(el, r.buttons.map((n) => ({ id: n, name: n, about: r.window })), "", set) : toast(`I see no buttons in ${r.window}.`, "wait"); }, { ic: "mouse-pointer-2" });
@@ -537,10 +539,28 @@ function drawSettings() {
     h("section", { class: "card" }, h("h2", {}, "While it works"), h("div", {}, flip("start_with_windows", "Start with Windows", "Starts quietly beside the clock and goes on with open tasks."), flip("ask_on_top", "Ask me over everything", "When I need you and this app is not in front, a small bar shows my question over your other windows."), flip("side_by_side", "Use the waiting time", "While one task waits for an answer, the next one may start. Only one ever uses the mouse."), flip("quiet", "Leave me the mouse", "While you use the mouse, buttons are pressed without it where Windows allows that."), flip("close_popups", "Close pop-ups by itself", "Only harmless ones: Not now, No thanks, Reject all."), flip("keep_awake", "Keep the laptop awake", "Only while a task runs. The screen stays on too, so Windows does not lock itself."),
       choose("park_minutes", "Wait for me", "After this long I start the next task and keep my question open.", num([1, 5, 10, 30, 60], "min")), choose("ai_max_turns", "Most AI steps in one task", "Stops a task that is going nowhere.", num([10, 20, 40, 60], "steps")), browserBox)),
     h("div", { class: "stack" }, h("section", { class: "card" }, h("h2", {}, "Look"), part(() => [S.settings.theme], () => THEMES.map(([id, name, c]) => h("button", { class: "theme" + (S.settings.theme === id ? " on" : ""), "aria-pressed": String(S.settings.theme === id), onclick: async () => { document.documentElement.dataset.theme = id; await set("theme", id); } },
-      h("div", { class: "pic", style: `background:${c[0]}` }, h("div", { style: `background:${c[1]}` }), h("div", {}, h("span", { style: `background:${c[2]}` }), h("span", { style: `background:${c[3]};width:45%` }), h("span", { style: `background:${c[2]}` }))), name)), { class: "themes" }), flip("calm", "Less movement", "Turns the small animations off.")),
+      h("div", { class: "pic", style: `background:${c[0]}` }, h("div", { style: `background:${c[1]}` }), h("div", {}, h("span", { style: `background:${c[2]}` }), h("span", { style: `background:${c[3]};width:45%` }), h("span", { style: `background:${c[2]}` }))), name)), { class: "themes" }), flip("calm", "Less movement", "Turns the small animations off.")), addonCard(),
     h("section", { class: "card" }, h("h2", {}, "Updates and help"), h("div", {}, flip("auto_update", "Update by itself", "Only when no task is open."),
       row("Version " + S.version, "", part(() => [S.update.state, S.update.version], () => btn(S.update.state === "newest" ? "You have the newest" : "Look for an update", async () => { await ask("check_update"); await refresh(); if (S.update.state === "available") toast(`Version ${S.update.version} is ready on the Desk page.`); }, { ic: "refresh-cw", small: true }))),
       row("When something went wrong", "The log has technical details only, never your texts or keys.", btn("Open log", () => ask("open_folder", "log"), { small: true })), row("Files I saved for you", "In Documents, Nyenz Automation Agent.", btn("Open folder", () => ask("open_folder", "files"), { small: true })), row("Your tasks and answers", "Kept on this laptop only.", btn("Open folder", () => ask("open_folder", "data"), { small: true }))))))];
+}
+
+/** The add-on that lets a task work in web pages of its own. Added once for each browser profile, by the person. */
+function addonCard() {
+  const box = h("div", {});
+  let info = null, open = "", said = "";
+  const load = async () => { const r = await ask("addon"); if (r.ok) { info = r; draw(); } };
+  const steps = (p) => h("ol", { class: "how" },
+    h("li", {}, "Open the browser's page for add-ons.", btn("Open that page", () => ask("addon_page", p.browser, p.profile), { small: true, ic: "app-window" })),
+    h("li", {}, "At the top right of that page, switch on Developer mode."),
+    h("li", {}, "Press Load unpacked. A window to choose a folder opens."),
+    h("li", {}, "Copy this address, paste it in that window's Folder box and press Select Folder.", h("code", {}, info.folder), btn("Copy the address", async () => { if ((await ask("copy_text", info.folder)).ok) toast("Copied. Paste it in the Folder box."); }, { small: true, ic: "copy" })),
+    h("li", {}, "Come back here and press Check.", btn("Check", async () => { const r = await ask("addon_check", p.browser, p.profile); if (r.ok) { open = ""; toast(`${p.name} is ready for work in the background.`); } await load(); }, { small: true, ic: "check", kind: "main-b" })));
+  const draw = () => box.replaceChildren(...(!info ? [h("p", { class: "hint" }, "Looking at your browsers...")] : info.profiles.length ? info.profiles.map((p) => { const id = p.browser + p.profile; return h("div", { class: "prof" }, h("div", { class: "row" }, h("div", { class: "grow" }, h("b", {}, p.name), h("p", { class: "hint" }, p.has ? (p.on ? "Ready" : "Added. It wakes up when a task needs it") : "Not added yet")),
+      btn(open === id ? "Close" : p.has ? "Check" : "Add it", async () => { if (p.has && open !== id) { const r = await ask("addon_check", p.browser, p.profile); if (r.ok) toast(`${p.name} is ready.`); else open = id; await load(); } else { open = open === id ? "" : id; draw(); } }, { small: true, ic: open === id ? "x" : p.has ? "check" : "plus" })), open === id && steps(p)); })
+    : [h("p", { class: "hint" }, "I found no Brave, Chrome or Edge on this laptop.")]));
+  draw(); load();
+  return h("section", { class: "card" }, h("h2", {}, "Work in the background"), h("p", { class: "hint" }, "A task can work in its own web pages while you use the laptop. It needs a small add-on in the browser profile, added once. The add-on talks to this app only. You stay the one who signs in and proves that you are human."), box);
 }
 
 // ------------------------------------------------------------------ keeping up to date

@@ -6,7 +6,7 @@ from PyInstaller.utils.hooks import collect_submodules, copy_metadata
 from PyInstaller.utils.win32.versioninfo import FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo
 
 ROOT = Path(SPECPATH).parent
-datas = [*copy_metadata("pywhispercpp"), (str(ROOT / "nyenz_agent" / "ui"), "nyenz_agent/ui"), (str(ROOT / "nyenz_agent" / "freefall" / "LICENSE"), "licences/freefall"),
+datas = [*copy_metadata("pywhispercpp"), (str(ROOT / "nyenz_agent" / "ui"), "nyenz_agent/ui"), (str(ROOT / "nyenz_agent" / "addon"), "nyenz_agent/addon"), (str(ROOT / "nyenz_agent" / "freefall" / "LICENSE"), "licences/freefall"),
          (str(ROOT / "nyenz_agent" / "ui" / "fonts" / "LICENSE.txt"), "licences/fonts")]
 # whisper's own DLLs lie loose beside its module and must stay beside it
 import _pywhispercpp

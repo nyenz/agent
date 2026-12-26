@@ -85,9 +85,9 @@ def think(ctx, job: str, problem: str, win: Win, note: str = "") -> bool:
     looks: dict = {}
 
     def make(brain):
-        picture = not brain.local
+        picture = not brain.local and getattr(ctx.desk, "pictures", True)
         look = ctx.desk.look(win.hwnd, picture=picture)
-        if brain.local and len(look.table) < 4:
+        if brain.local and len(look.table) < 4 and getattr(ctx.desk, "pictures", True):
             picture, look = True, ctx.desk.look(win.hwnd, picture=True, longest=768)
         looks["now"] = look
         lines = [re.sub(r" @-?\d+,-?\d+$", "", line) for line in look.table.lines(limit=agent.LOCAL_CONTROLS)]

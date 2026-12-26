@@ -527,3 +527,32 @@ def test_the_model_of_a_chat_is_chosen(app):
     wait_for(lambda: api._runner.items)
     steps = next(iter(api._runner.items.values()))["steps"]
     assert {"kind": "model", "window": "Claude", "model": "Opus 5.6", "effort": "High"} in steps
+
+
+def test_a_task_is_set_to_work_in_the_background(app):
+    page, api, _desk = app
+    api._scan = lambda: api._runner.desk.browsers()
+    nav(page, "Settings")
+    card = page.locator(".card").filter(has_text="Work in the background")
+    card.get_by_text("Brave: Nyenz").wait_for()
+    card.get_by_role("button", name="Add it").first.click()
+    card.get_by_text("switch on Developer mode").wait_for()
+    card.scroll_into_view_if_needed()
+    shot(page, "28-add-on")
+    card.get_by_role("button", name="Copy the address").click()
+    page.get_by_text("Copied. Paste it in the Folder box.").wait_for()
+    assert "Browser add-on" in api._runner.desk.clip
+    nav(page, "Saved tasks")
+    page.locator(".rail").get_by_role("button", name="New").click()
+    page.get_by_placeholder("Example: Morning windows").fill("Farm news")
+    page.get_by_label("What", exact=True).fill("Notepad")
+    page.get_by_label("Where it works").click()
+    page.locator(".drop").get_by_role("option", name="In the background").click()
+    page.get_by_role("button", name="Save", exact=True).click()
+    page.get_by_text("In the background I can only use web pages").wait_for()
+    page.get_by_label("What", exact=True).fill("claude.ai/new")
+    page.locator(".toast .btn").first.click()
+    page.get_by_role("button", name="Save", exact=True).click()
+    page.locator(".rail .item.on").get_by_text("Farm news").wait_for()
+    assert api.tasks()["tasks"][0]["background"] is True
+    shot(page, "29-background-task")

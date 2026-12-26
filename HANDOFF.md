@@ -49,7 +49,7 @@ Done in 1.7: talking to it (`voice.py`, whisper.cpp through `pywhispercpp`, run 
 
 Done in 1.8: the recorder keeps the meaning, not the clicks (`learn.py`: `_from_chat`, `_take`, `_answered`), model and effort (`models.py`), buttons by their look (`desktop/looks.py`), the small bar over everything (`floating.py`, `ui/bar.*`).
 
-**Next, 1.9:** the same steps in the background through a small add-on in his browser, with a switch on each task. The add-on works inside the page, so it needs no mouse, keyboard or clipboard. Human checks, passwords and codes stay his. Chrome's own remote-control switch is no way: since version 136 it is refused for the normal profiles.
+Done in 1.9: work in the background (`background.py`, `addon/`). `BackgroundDesk` has the same words as the real desktop, so all steps run on both. The add-on asks `http://127.0.0.1:47615` for work, with a secret from its own `config.json`; it can do only what `DO` in `worker.js` lists. Its folder is `Browser add-on` in the app's data folder, so an app update never breaks it; a new add-on version reloads itself. Raise `version` in `addon/manifest.json` when its files change. `tests/test_addon.py` uses the real add-on in real Chrome.
 
 **Now**
 - His own test of everything on his laptop. Never tested here: Brave, the real ChatGPT / Claude / Gemini pages (their menus and sign-out pages), his microphone.
