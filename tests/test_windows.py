@@ -75,7 +75,7 @@ def finish(r, run_id, status="done", seconds=240):
         picture(f"{r.items[run_id]['name']}-end")
     run = r.items[run_id]
     if run["status"] != status:
-        print("\n".join(x["text"] for x in run["log"]), run.get("ask"), run.get("error"))
+        print(ascii([x["text"] for x in run["log"]]), ascii(run.get("ask")), ascii(run.get("error")))
     assert run["status"] == status
     return run
 
@@ -252,7 +252,7 @@ def test_hi_wait_copy_paste_in_one_chat_is_understood(runner, desk, site):
     page = desk.page_box(me.win.hwnd)
     me.at(page[0] + page[2] - 35, page[1] + 35)  # the button that is only a drawing
     got = steps.clean(rec.stop())
-    print([{k: v for k, v in s.items() if k != "spot"} for s in got])
+    print(ascii([{k: v for k, v in s.items() if k != "spot"} for s in got]))
     kinds = [s["kind"] for s in got]
     assert kinds == ["open", "model", "send", "read", "send", "button", "read"] or kinds == ["open", "model", "send", "read", "send", "read", "button"], kinds
     sends = [s["text"] for s in got if s["kind"] == "send"]
@@ -304,7 +304,7 @@ def test_my_own_message_and_right_click_paste(runner, desk, site):
     me.keys(13)
     time.sleep(4)
     got = steps.clean(rec.stop())
-    print(bool(menu), got)
+    print(bool(menu), ascii(got))
     me.u.SetCursorPos(5, 5)
     kinds = [s["kind"] for s in got]
     assert "me" not in kinds and any(s.get("what") == "mine" for s in got), got
