@@ -231,6 +231,13 @@ def do_signin(ctx, step: dict) -> None:
         ctx.log(f"{a['name']} is used up until about {time.strftime('%H:%M', time.localtime(a['ready_at']))}. I try anyway", "warn")
     win = do_open(ctx, step)
     ctx.sleep(1.5)
+    if ctx.background:  # changing accounts goes through Google's own window, so here the account must be in already
+        if ctx.accounts.sharing(a):
+            raise StepFailed(f"{a['name']} shares its browser profile with another account. Changing accounts needs the screen.")
+        if not ctx.desk.chat_box(win.hwnd) and sign_in_page(ctx.desk.page_text(win.hwnd)):
+            ctx.need_person("sign_in", f"Sign in as {a.get('email') or a['name']} on this page. I carry on when the message box shows.",
+                            solved=lambda: ctx.desk.chat_box(win.hwnd) is not None)
+        return
     accounts.sign_in(ctx, win, a, ctx.accounts.sharing(a))
 
 

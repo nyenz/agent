@@ -468,3 +468,39 @@ def test_no_microphone_is_said_in_plain_words(home):
     wait_for(lambda: v.state == "idle")
     print(v.error)
     assert "microphone" in v.error
+
+
+def test_work_in_the_background_with_edge(runner, desk, site, tmp_path, monkeypatch):
+    """Edge with the add-on works on a chat while the person writes in Notepad. The mouse, the keyboard and the copied text stay the person's."""
+    import subprocess
+
+    from nyenz_agent import browsers
+
+    real = next(b for b in browsers.scan() if b["id"] == "edge")
+    runner.bridge.start()
+    start = tmp_path / "edge.cmd"
+    start.write_text(f'@start "" "{real["exe"]}" --user-data-dir="{tmp_path}\\profile" --no-first-run --load-extension="{runner.bridge.folder()}" '
+                     "--disable-features=DisableLoadExtensionCommandLineSwitch,msEdgeSidebarV2 %*\n")
+    monkeypatch.setattr(desk, "browsers", lambda: [{"id": "edge", "name": "Edge", "exe": str(start), "profiles": []}])
+    subprocess.Popen([str(start), "about:blank"], shell=True)
+    try:
+        wait_for(lambda: runner.bridge.clients, 45)
+    except AssertionError:
+        pytest.skip("this Edge takes no add-on from its command line")
+    wait_for(lambda: any("about:blank" in w.title.lower() or w.exe == "msedge.exe" for w in desk.windows()), 20)
+    note = desk.open("notepad")
+    desk.focus(note.hwnd)
+    desk.set_clipboard("the person's own text")
+    where = desk.pointer()
+    run_id = runner.add("back", [
+        {"kind": "open", "what": f"{site}/claude.html", "window": "C"}, {"kind": "model", "window": "C", "model": "Haiku 5.5", "effort": "Low"},
+        {"kind": "send", "window": "C", "text": "hi"}, {"kind": "read", "window": "C", "save": "One"}, {"kind": "send", "window": "C", "text": "{{One}}"},
+        {"kind": "read", "window": "C", "save": "Two"}], background=True)
+    wait_for(lambda: runner.items[run_id]["at"] >= 3, 90)
+    picture("background")
+    front = desk.foreground()
+    run = finish(runner, run_id)
+    assert run["saved"]["Two"] == "Number 2 with Haiku 5.5: you sent 37 letters back to me."
+    assert front and front.hwnd == note.hwnd, front
+    assert desk.pointer() == where and desk.get_clipboard() == "the person's own text"
+    print("background: done with", front.title)

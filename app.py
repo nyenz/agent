@@ -41,6 +41,8 @@ def self_test() -> int:
     try:
         for name in ("index.html", "app.css", "app.js"):
             assert (paths.ui_dir() / name).stat().st_size > 500, f"screen file {name}"
+        for name in ("manifest.json", "worker.js", "early.js", "page.js"):
+            assert (paths.program_dir() / "nyenz_agent" / "addon" / name).stat().st_size > 300, f"add-on file {name}"
         import mss
         import pystray
         import webview

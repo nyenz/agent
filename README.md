@@ -45,6 +45,10 @@ On **Accounts**, add each account with its Gmail and browser profile. Best: a br
 
 Press the microphone in the bar and speak English. The first time it asks to download the hearing part (190 MB). Speech is turned into text on the laptop.
 
+## Work in the background
+
+A task can work in web pages of its own while you use the laptop. Add the small add-on once to each browser profile: Settings, Work in the background, shows the steps.
+
 ## Browser profiles
 
 Write: `open all my Brave profiles`, `open Brave profile Claude at chatgpt`, or `how many Brave profiles do I have`.

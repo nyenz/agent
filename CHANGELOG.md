@@ -2,6 +2,13 @@
 
 All notable changes. Newest first. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.9.0] - 2026-12-26
+
+### Added
+- **Work in the background**: a task can work in web pages of its own while you use the laptop, also when it is locked. No mouse, no keyboard, and your copied text stays yours. Choose it on a saved task or on the Chats page. What you showed once works both ways.
+- It needs a small add-on in the browser profile, added once for each profile: Settings, Work in the background, shows the steps. The add-on talks to this app on this laptop only.
+- When a page needs you (a human check, a sign-in), the small bar has **Show the page**.
+
 ## [1.8.0] - 2026-12-26
 
 ### Added

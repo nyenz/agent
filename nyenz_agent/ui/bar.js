@@ -27,7 +27,7 @@ function question(b) {
     : [b.parked && ["cut_off", "click", "me"].includes(b.kind) && answer("Do it again", "again", { ic: "rotate-ccw" }), answer("Continue", "", { kind: "main-b", ic: "play" })];
   return h("div", { class: "note" }, h("header", {}, grip(), icon("hand"), h("b", { class: "grow" }, TITLE[b.kind] || "I need you"), h("span", { class: "from" }, b.name + (b.more ? `, ${b.more} more` : "")), act("", "bar_close", [], { ic: "x", title: "Hide this" })),
     h("p", {}, b.message), note && h("p", { class: "bad" }, note),
-    h("div", { class: "row end" }, b.copy && act("Copy the text", "copy_text", [b.copy], { ic: "copy" }), buttons));
+    h("div", { class: "row end" }, b.page && act("Show the page", "show_page", [b.id], { ic: "app-window" }), b.copy && act("Copy the text", "copy_text", [b.copy], { ic: "copy" }), buttons));
 }
 async function look() {
   if (busy) return;

@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from . import care, learn
 from . import steps as steps_mod
 from .accounts import SITES, Accounts, reset_time
+from .background import BackgroundDesk, Bridge, why_not
 from .brains import BrainError, Brains
 from .desktop.base import DesktopError, StopRun
 from .freefall.act.interrupt import UserInputMonitor
@@ -44,7 +45,10 @@ class Ctx:
 
     def __init__(self, runner: Runner, run: dict) -> None:
         self.runner, self.run = runner, run
-        self.desk, self.brains, self.settings = runner.desk, runner.brains, runner.settings
+        self.brains, self.settings = runner.brains, runner.settings
+        self.background = bool(run.get("background"))  # in its own web pages: needs no screen, mouse or keyboard
+        self.desk = runner.desks.setdefault(run["id"], BackgroundDesk(runner.bridge)) if self.background else runner.desk
+        self.shown = False  # its page was brought to the person
         self.accounts = runner.accounts
         self.stop = threading.Event()
         self.answer: str | None = None
@@ -75,7 +79,7 @@ class Ctx:
         while True:
             if r.stop_flag.is_set() or self.stop.is_set():
                 raise StopRun
-            why = "Paused" if r.paused else "The laptop is locked. I go on when you unlock it" if r.is_locked() else ""
+            why = "Paused" if r.paused else "The laptop is locked. I go on when you unlock it" if not self.background and r.is_locked() else ""
             if not why:
                 break
             if why != told:
@@ -88,6 +92,8 @@ class Ctx:
     def hold_for_person(self) -> None:
         """Never fight over the mouse: while the person is using it, wait."""
         self.check()
+        if self.background:
+            return
         told, called, began = False, False, time.monotonic()
         while (idle := self.runner.person_idle()) < IDLE_AFTER:
             if not told:
@@ -102,11 +108,14 @@ class Ctx:
             self.status("Working")
 
     def person_here(self) -> bool:
-        return self.runner.person_idle() < IDLE_AFTER
+        return not self.background and self.runner.person_idle() < IDLE_AFTER
 
     @contextmanager
     def away(self):
         """While this task only waits, another one may use the screen. Nothing may be clicked or typed in here."""
+        if self.background:
+            yield
+            return
         self.runner.let_go(self)
         try:
             yield
@@ -165,7 +174,8 @@ class Ctx:
         r = self.runner
         with r.lock:
             self.run["status"] = "needs_you"
-            self.run["ask"] = {"kind": kind, "message": message, "wants_text": wants_text, "window": window, "copy": copy, "since": time.time()}
+            self.run["ask"] = {"kind": kind, "message": message, "wants_text": wants_text, "window": window, "copy": copy, "since": time.time(),
+                               "page": self.background and bool(self.windows)}  # there is a page to show
             self.answer = None
         self.log(message, "ask")
         self.save()
@@ -184,6 +194,12 @@ class Ctx:
         with self.runner.lock:
             self.run["ask"], self.run["status"] = None, "running"
         self.save()
+        if self.shown:
+            self.shown = False
+            try:
+                self.desk.hide()
+            except DesktopError:
+                log.info("The page could not be put away")
 
     def _wait_for_person(self, solved: Callable[[], bool] | None) -> str:
         r, checked = self.runner, time.monotonic()
@@ -196,7 +212,7 @@ class Ctx:
                 return answer
             if solved and time.monotonic() - checked > 1.5 * r.speed:
                 checked = time.monotonic()
-                if not r.is_locked() and solved():
+                if (self.background or not r.is_locked()) and solved():
                     self.log("Solved. Going on by myself", "good")
                     return ""
             if time.time() - self.run["ask"]["since"] > self.settings["park_minutes"] * 60 * r.speed and r.others_waiting(self.run["id"]):
@@ -211,6 +227,8 @@ class Runner:
         self.speed = speed  # below 1 only in tests
         self.runs = Folder("runs")
         self.accounts = Accounts()
+        self.bridge = Bridge(desk)
+        self.desks: dict[str, BackgroundDesk] = {}  # the pages of open background tasks
         self.lock = threading.RLock()
         self.items: dict[str, dict] = {}
         self.stop_flag = threading.Event()  # everything stops: the app closes
@@ -263,9 +281,11 @@ class Runner:
         self.bump()
 
     # ------------------------------------------------------------ what the app calls
-    def add(self, name: str, steps: list[dict], source: str = "", plan: dict | None = None) -> str:
+    def add(self, name: str, steps: list[dict], source: str = "", plan: dict | None = None, background: bool = False) -> str:
+        if background and (why := why_not(steps_mod.clean(steps))):
+            raise ValueError(why)
         run = {"name": name[:80] or "Task", "steps": steps_mod.clean(steps), "at": 0, "status": "queued", "log": [], "saved": {}, "order": [], "source": source,
-               "plan": plan, "ask": None, "now": "", "error": ""}
+               "plan": plan, "ask": None, "now": "", "error": "", "background": background}
         self.runs.save(run)
         with self.lock:
             self.items[run["id"]] = run
@@ -305,6 +325,17 @@ class Runner:
             run["ask"], run["status"], run["first"] = None, "queued", True
             self.save(run)
         self.wake.set()
+
+    def show_page(self, run_id: str) -> None:
+        """Bring the page of a background task to the person, who answers there."""
+        ctx = self.jobs.get(run_id)
+        if ctx is None or not ctx.background:
+            raise ValueError("There is no page to show any more.")
+        try:
+            ctx.desk.show()
+            ctx.shown = True
+        except DesktopError as exc:
+            raise ValueError(str(exc)) from exc
 
     def set_paused(self, paused: bool) -> None:
         self.paused = paused
@@ -438,21 +469,40 @@ class Runner:
         self.wake.set()
 
     # ------------------------------------------------------------ the work
-    def _next(self) -> dict | None:
+    def _next(self, background: bool = False) -> dict | None:
         with self.lock:
-            queued = [r for r in self.items.values() if r["status"] == "queued" or (r["status"] == "sleeping" and r.get("wake_at", 0) <= time.time())]
+            queued = [r for r in self.items.values() if bool(r.get("background")) == background
+                      and (r["status"] == "queued" or (r["status"] == "sleeping" and r.get("wake_at", 0) <= time.time()))]
             return min(queued, key=lambda r: (not r.get("first"), r["created"])) if queued else None
+
+    def _open(self, background: bool) -> int:
+        return sum(job.background == background for job in list(self.jobs.values()))
 
     def _may_start(self) -> bool:
         if self.paused or self.recording or self.closing:
             return False
-        if not self.jobs:
-            return True
-        return bool(self.settings["side_by_side"]) and len(self.jobs) < TOGETHER and not self.screen.locked()
+        open_now = self._open(False)
+        return not open_now or (bool(self.settings["side_by_side"]) and open_now < TOGETHER and not self.screen.locked())
+
+    def _start_background(self) -> bool:
+        """A task in its own web pages needs nothing that others use, so it starts beside them, also while a job is shown."""
+        run = None if self.paused or self.closing or self._open(True) >= TOGETHER else self._next(background=True)
+        if run is None:
+            return False
+        ctx = Ctx(self, run)
+        with self.lock:
+            self.jobs[run["id"]] = ctx
+            run["status"] = "running"
+            self.current = self.current or run["id"]
+            self.bridge.running += 1
+        threading.Thread(target=self._job, args=(ctx,), name=f"task-{run['id']}", daemon=True).start()
+        return True
 
     def _work(self) -> None:
         """Hands out the tasks. A second one starts only while every open one is just waiting."""
         while not self.closing:
+            if self._start_background():
+                continue
             run = self._next() if self._may_start() else None
             if run is None or not self.screen.acquire(blocking=False):
                 self.wake.wait(0.5)
@@ -460,7 +510,7 @@ class Runner:
                 continue
             ctx = Ctx(self, run)
             with self.lock:
-                first = not self.jobs
+                first = not self._open(False)
                 self.jobs[run["id"]] = ctx
                 run["status"] = "running"
                 self._got(ctx)
@@ -483,10 +533,11 @@ class Runner:
                 log.exception("keep_awake")
             with self.lock:
                 self.jobs.pop(run["id"], None)
-                last = not self.jobs
+                last = not self._open(False)
+                self.bridge.running -= ctx.background
                 if self.current == run["id"]:
                     self.current = next(iter(self.jobs), "")
-            if last:
+            if last and not ctx.background:
                 self._unwatch()
             if ctx.has:
                 self.screen.release()
@@ -532,7 +583,17 @@ class Runner:
         run["ended"] = time.time()
         if run["status"] not in OPEN:
             self.kept.pop(run["id"], None)
+            self._tidy_pages(run)
         self.save(run)
+
+    def _tidy_pages(self, run: dict) -> None:
+        """The pages of a finished background task are closed. After a problem they stay, so the person can look."""
+        desk = self.desks.pop(run["id"], None)
+        if desk and run["status"] == "done":
+            try:
+                desk.close_all()
+            except DesktopError:
+                log.info("The task's pages were closed already")
 
     def _step(self, ctx: Ctx, step: dict) -> None:
         """One step: by the agent, by the person, or skipped. A problem is never the end: clear it, look, then ask."""
@@ -577,7 +638,7 @@ class Runner:
     def _watched(self, ctx: Ctx, step: dict, kind: str, message: str) -> str:
         """Ask the person, and look how they do it, so it can be kept for next time."""
         watcher = None
-        if self.watch_input or self.can_watch:
+        if (self.watch_input or self.can_watch) and not ctx.background:
             watcher, front = learn.Recorder(self.desk), self.desk.foreground()
             known = {hwnd: label for label, hwnd in ctx.windows.items()}
             if front:

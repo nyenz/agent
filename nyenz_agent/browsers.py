@@ -71,6 +71,26 @@ def command(browser: dict, url: str, profile: str = "") -> list[str]:
     return [browser["exe"], *chosen, "--new-window", *([url] if url else [])]
 
 
+
+def last_profile(browser: dict) -> str:
+    """The folder of the profile that was used last."""
+    try:
+        state = json.loads((Path(os.environ.get("LOCALAPPDATA") or "") / KNOWN[browser["id"]][2] / "User Data" / "Local State").read_text(encoding="utf-8"))
+        last = str(state["profile"].get("last_used") or "")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        last = ""
+    folders = [p["folder"] for p in browser["profiles"]]
+    return last if last in folders else folders[0] if folders else ""
+
+
+_FILES = {".exe", ".bat", ".cmd", ".ps1", ".vbs", ".msi", ".js", ".lnk", ".txt", ".pdf", ".docx", ".xlsx"}
+
+
+def is_web(target: str) -> bool:
+    """A web address, with or without https in front."""
+    return bool(re.match(r"^https?://", target, re.I) or (re.fullmatch(r"[\w-]+(\.[\w-]+)+(:\d+)?(/\S*)?", target) and Path(target).suffix.lower() not in _FILES))
+
+
 SITES = {"chatgpt": "chatgpt.com", "gpt": "chatgpt.com", "claude": "claude.ai/new", "gemini": "gemini.google.com/app", "google": "google.com", "youtube": "youtube.com",
          "deepseek": "chat.deepseek.com", "qwen": "chat.qwen.ai", "grok": "grok.com", "gmail": "mail.google.com"}
 _WORDS = r"\b(open|start|launch|please|my|the|browsers?|windows?|profiles?|accounts?|called|named|of|with|in|new)\b"
