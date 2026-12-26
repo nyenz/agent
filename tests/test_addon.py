@@ -57,6 +57,7 @@ def back(make, tmp_path, screen):
                       f'--load-extension="{r.bridge.folder()}" --disable-features=DisableLoadExtensionCommandLineSwitch "$@" >"{tmp_path}/chrome.log" 2>&1\n')
     chrome.chmod(0o755)
     main = subprocess.Popen([str(chrome), "about:blank"])
+    wait_for(lambda: r.bridge.clients, 60)  # two Chromes starting in the same instant on one profile spoil its files
     desk.installed = [{"id": "chrome", "name": "Chrome", "exe": str(chrome), "profiles": []}]
     yield r, desk
     r.bridge.close()
