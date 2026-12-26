@@ -39,7 +39,8 @@ section{display:none}.late section{display:block}.late p.now{display:none}</styl
 <main><h1>Nyenz Automation Agent</h1><p class="now">Connecting to this browser profile. This page closes by itself.</p>
 <section><p><b>The add-on is not in this browser profile yet.</b></p>
 <p>In the app, open Settings and look at Work in the background. It shows the steps. You do them once for each profile.</p></section></main>
-<script>setTimeout(()=>document.documentElement.classList.add('late'),6000)</script></html>"""
+<script>const n=+(sessionStorage.n||0);if(n<5)setTimeout(()=>{sessionStorage.n=n+1;location.reload()},2500);
+if(n>1)document.documentElement.classList.add('late')</script></html>"""
 
 PRESSES = {"return", "enter", "escape", "esc", "tab", "pagedown", "pageup", "home", "end", "ctrl+a", "up", "down", "left", "right", "delete", "backspace", "space",
            "alt+left", "f5"}
@@ -251,9 +252,12 @@ class Bridge:
             return known
         word = secrets.token_hex(8)
         front = self.desk.foreground()
-        subprocess.Popen([w for w in browsers.command(b, f"http://127.0.0.1:{self.port}/hello?n={word}", profile) if w != "--new-window"], close_fds=True)
+        def say_hello() -> None:
+            subprocess.Popen([w for w in browsers.command(b, f"http://127.0.0.1:{self.port}/hello?n={word}", profile) if w != "--new-window"], close_fds=True)
+
+        say_hello()
         end, left, quiet_from = time.monotonic() + patience, 4, 0.0
-        found = ""
+        found, again = "", time.monotonic() + patience / 3
         while time.monotonic() < end:
             with self.lock:
                 if not found:
@@ -264,6 +268,9 @@ class Bridge:
             if left and front and now and now.hwnd != front.hwnd and now.exe in browsers.EXES:
                 left -= 1
                 self.desk.focus(front.hwnd)  # opening the browser took the person's window away
+            if not found and again and time.monotonic() > again:
+                again = 0.0
+                say_hello()  # a browser that was just starting itself drops the first page
             if found:
                 if time.monotonic() - quiet_from > (2.5 if front else 0):
                     break

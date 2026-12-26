@@ -47,7 +47,7 @@ async function greet(t) {
   const c = await where().catch(() => null);
   if (!c || greeted.has(t.id) || !t.url?.startsWith(`http://127.0.0.1:${c.port}/hello?n=`)) return;
   greeted.add(t.id);
-  await tell("hello", { n: new URL(t.url).searchParams.get("n") }).catch(() => {});
+  try { await tell("hello", { n: new URL(t.url).searchParams.get("n") }); } catch { greeted.delete(t.id); return; } // the page loads itself again, and with it this
   if ((await chrome.tabs.query({})).length > 1) chrome.tabs.remove(t.id); else chrome.tabs.update(t.id, { url: "chrome://newtab" }); // the last tab stays, or the browser would close
   work();
 }
